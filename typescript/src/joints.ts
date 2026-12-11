@@ -1,0 +1,174 @@
+import type { World } from "./world.js";
+import type { Body } from "./Body.js";
+import type { Vec3Like } from "./types.js";
+import { JS_OVERHEAD } from "./MemoryEstimator.js";
+
+export abstract class BaseJoint {
+	_externalId: number | undefined;
+	internalId: number;
+	world: World;
+	bodyA: Body;
+	bodyB: Body;
+
+	constructor(internalId: number, world: World, bodyA: Body, bodyB: Body, externalId?: number) {
+		this.internalId = internalId;
+		this.world = world;
+		this.bodyA = bodyA;
+		this.bodyB = bodyB;
+		this._externalId = externalId;
+		bodyA.joints.push(this as any);
+		if (bodyB !== bodyA) bodyB.joints.push(this as any);
+	}
+
+	get id() {
+		return this._externalId;
+	}
+
+	protected get cppJoint() {
+		return this.world.world.getJoint(this.internalId);
+	}
+
+	getConnectedBodies(): Body[] {
+		return this.bodyA === this.bodyB ? [this.bodyA] : [this.bodyA, this.bodyB];
+	}
+
+	getReactionForce(): Vec3Like {
+		return this.cppJoint?.getReactionForce(this.world.invDt) ?? { x: 0, y: 0, z: 0 };
+	}
+
+	getReactionTorque(): Vec3Like {
+		return this.cppJoint?.getReactionTorque(this.world.invDt) ?? { x: 0, y: 0, z: 0 };
+	}
+
+	getMemoryUsage(): number {
+		return JS_OVERHEAD.OBJECT_BASE;
+	}
+}
+
+export class HingeJoint extends BaseJoint {
+	constructor(
+		internalId: number,
+		world: World,
+		bodyA: Body,
+		bodyB: Body,
+		public anchorA: Vec3Like,
+		public anchorB: Vec3Like,
+		public axisA: Vec3Like,
+		public axisB: Vec3Like,
+		externalId?: number,
+	) {
+		super(internalId, world, bodyA, bodyB, externalId);
+	}
+}
+
+export class BallSocketJoint extends BaseJoint {
+	constructor(
+		internalId: number,
+		world: World,
+		bodyA: Body,
+		bodyB: Body,
+		public anchorA: Vec3Like,
+		public anchorB: Vec3Like,
+		externalId?: number,
+	) {
+		super(internalId, world, bodyA, bodyB, externalId);
+	}
+}
+
+export class DistanceJoint extends BaseJoint {
+	constructor(
+		internalId: number,
+		world: World,
+		bodyA: Body,
+		bodyB: Body,
+		public anchorA: Vec3Like,
+		public anchorB: Vec3Like,
+		private _length: number,
+		externalId?: number,
+	) {
+		super(internalId, world, bodyA, bodyB, externalId);
+	}
+
+	get length() {
+		return this.cppJoint?.getLength() ?? this._length;
+	}
+	set length(v: number) {
+		this._length = v;
+		this.cppJoint?.setLength(v);
+	}
+}
+
+export class SpringJoint extends BaseJoint {
+	constructor(
+		internalId: number,
+		world: World,
+		bodyA: Body,
+		bodyB: Body,
+		public anchorA: Vec3Like,
+		public anchorB: Vec3Like,
+		private _length: number,
+		private _frequencyHz: number,
+		private _dampingRatio: number,
+		externalId?: number,
+	) {
+		super(internalId, world, bodyA, bodyB, externalId);
+	}
+
+	get length() {
+		return this.cppJoint?.getLength() ?? this._length;
+	}
+	set length(v: number) {
+		this._length = v;
+		this.cppJoint?.setLength(v);
+	}
+	get frequencyHz() {
+		return this.cppJoint?.getFrequencyHz() ?? this._frequencyHz;
+	}
+	set frequencyHz(v: number) {
+		this._frequencyHz = v;
+		this.cppJoint?.setFrequencyHz(v);
+	}
+	get dampingRatio() {
+		return this.cppJoint?.getDampingRatio() ?? this._dampingRatio;
+	}
+	set dampingRatio(v: number) {
+		this._dampingRatio = v;
+		this.cppJoint?.setDampingRatio(v);
+	}
+}
+
+export class SliderJoint extends BaseJoint {
+	constructor(
+		internalId: number,
+		world: World,
+		bodyA: Body,
+		bodyB: Body,
+		public anchorA: Vec3Like,
+		public anchorB: Vec3Like,
+		public axisA: Vec3Like,
+		externalId?: number,
+	) {
+		super(internalId, world, bodyA, bodyB, externalId);
+	}
+}
+
+export class GearJoint extends BaseJoint {
+	constructor(
+		internalId: number,
+		world: World,
+		public joint1: HingeJoint | SliderJoint,
+		public joint2: HingeJoint | SliderJoint,
+		private _ratio: number,
+		externalId?: number,
+	) {
+		super(internalId, world, joint1.bodyA, joint2.bodyA, externalId);
+	}
+
+	get ratio() {
+		return this.cppJoint?.getRatio() ?? this._ratio;
+	}
+	set ratio(v: number) {
+		this._ratio = v;
+		this.cppJoint?.setRatio(v);
+	}
+}
