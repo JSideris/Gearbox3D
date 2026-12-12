@@ -250,20 +250,26 @@ public:
     template<typename Callback>
     void queryAabb(const Aabb& queryBox, uint32_t mask, Callback&& onHit) const {
         if (root == NULL_NODE) return;
-        std::vector<int32_t> stack;
-        stack.reserve(64);
-        stack.push_back(root);
-        while (!stack.empty()) {
-            int32_t idx = stack.back();
-            stack.pop_back();
+        int32_t stack[128];
+        int sp = 0;
+        std::vector<int32_t> overflow;
+        stack[sp++] = root;
+        while (sp > 0 || !overflow.empty()) {
+            int32_t idx;
+            if (!overflow.empty()) {
+                idx = overflow.back();
+                overflow.pop_back();
+            } else {
+                idx = stack[--sp];
+            }
             const BvhNode& node = nodes[idx];
             if ((node.aggProps.containsUserCategories & mask) == 0) continue;
             if (!node.aabb.overlaps(queryBox)) continue;
             if (node.isLeaf()) {
                 onHit(node.fixture);
             } else {
-                stack.push_back(node.left);
-                stack.push_back(node.right);
+                if (sp < 128) stack[sp++] = node.left; else overflow.push_back(node.left);
+                if (sp < 128) stack[sp++] = node.right; else overflow.push_back(node.right);
             }
         }
     }
@@ -276,20 +282,26 @@ public:
             (std::fabs(dir.y) > 1e-8f) ? (1.0f / dir.y) : 1e30f,
             (std::fabs(dir.z) > 1e-8f) ? (1.0f / dir.z) : 1e30f
         };
-        std::vector<int32_t> stack;
-        stack.reserve(64);
-        stack.push_back(root);
-        while (!stack.empty()) {
-            int32_t idx = stack.back();
-            stack.pop_back();
+        int32_t stack[128];
+        int sp = 0;
+        std::vector<int32_t> overflow;
+        stack[sp++] = root;
+        while (sp > 0 || !overflow.empty()) {
+            int32_t idx;
+            if (!overflow.empty()) {
+                idx = overflow.back();
+                overflow.pop_back();
+            } else {
+                idx = stack[--sp];
+            }
             const BvhNode& node = nodes[idx];
             if ((node.aggProps.containsUserCategories & mask) == 0) continue;
             if (!node.aabb.intersectsRay(origin, invDir, maxT)) continue;
             if (node.isLeaf()) {
                 onHit(node.fixture);
             } else {
-                stack.push_back(node.left);
-                stack.push_back(node.right);
+                if (sp < 128) stack[sp++] = node.left; else overflow.push_back(node.left);
+                if (sp < 128) stack[sp++] = node.right; else overflow.push_back(node.right);
             }
         }
     }

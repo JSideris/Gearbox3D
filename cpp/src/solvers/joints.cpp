@@ -2,12 +2,51 @@
 #include "body.h"
 #include "solver-data.h"
 #include "constants.h"
+#include "simd-math.h"
 #include <algorithm>
 #include <cmath>
 
 namespace {
 
 constexpr float TWO_PI = 6.28318530718f;
+
+inline float wrapAngleDelta(float delta) {
+    return std::remainder(delta, TWO_PI);
+}
+
+// Compute inverse of symmetric 2x2 angular effective mass matrix in (u, v) plane:
+// K = [ u^T (invIA + invIB) u,  u^T (invIA + invIB) v ]
+//     [ v^T (invIA + invIB) u,  v^T (invIA + invIB) v ]
+// Stored as [M00, M01, M11].
+void computeAngular2x2Inv(const Vec3& u, const Vec3& v,
+                          const SymMat3& invIA, const SymMat3& invIB,
+                          float outInv[3]) {
+    Vec3 iu = (invIA * u) + (invIB * u);
+    Vec3 iv = (invIA * v) + (invIB * v);
+    float k00 = u.dot(iu);
+    float k01 = u.dot(iv);
+    float k11 = v.dot(iv);
+    float det = k00 * k11 - k01 * k01;
+    if (det > 1e-10f) {
+        float invDet = 1.0f / det;
+        outInv[0] = k11 * invDet;
+        outInv[1] = -k01 * invDet;
+        outInv[2] = k00 * invDet;
+    } else {
+        outInv[0] = (k00 > 1e-8f) ? (1.0f / k00) : 0.0f;
+        outInv[1] = 0.0f;
+        outInv[2] = (k11 > 1e-8f) ? (1.0f / k11) : 0.0f;
+    }
+}
+
+inline void simdSymMat3Mul(
+    V128 ixx, V128 iyy, V128 izz, V128 ixy, V128 ixz, V128 iyz,
+    V128 vx, V128 vy, V128 vz,
+    V128& ox, V128& oy, V128& oz) {
+    ox = v128_add_f32(v128_add_f32(v128_mul_f32(ixx, vx), v128_mul_f32(ixy, vy)), v128_mul_f32(ixz, vz));
+    oy = v128_add_f32(v128_add_f32(v128_mul_f32(ixy, vx), v128_mul_f32(iyy, vy)), v128_mul_f32(iyz, vz));
+    oz = v128_add_f32(v128_add_f32(v128_mul_f32(ixz, vx), v128_mul_f32(iyz, vy)), v128_mul_f32(izz, vz));
+}
 
 // Build orthonormal basis (u, v) perpendicular to unit axis n.
 void buildOrthonormalBasis(const Vec3& n, Vec3& u, Vec3& v) {
@@ -186,7 +225,7 @@ HingeJoint::HingeJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB, Vec
     }
 }
 
-float HingeJoint::getJointAngle() const {
+float HingeJoint::computeRawAngle() const {
     if (!bodyA || !bodyB) return 0.0f;
     Quat qRel = (bodyA->getOrientation().conjugate() * bodyB->getOrientation()).normalized();
     Quat qErr = (refRelQuat.conjugate() * qRel).normalized();
@@ -196,12 +235,23 @@ float HingeJoint::getJointAngle() const {
     return 2.0f * std::atan2(sinHalf, qErr.w);
 }
 
+float HingeJoint::getJointAngle() const {
+    if (!bodyA || !bodyB) return unwrappedAngle;
+    float raw = computeRawAngle();
+    return unwrappedAngle + wrapAngleDelta(raw - prevRawAngle);
+}
+
 void HingeJoint::preSolve(float dt) {
     currentDt = dt;
     if (!bodyA || !bodyB) return;
     SolverData* sA = static_cast<SolverData*>(context.a);
     SolverData* sB = static_cast<SolverData*>(context.b);
     if (!sA || !sB) return;
+
+    // Advance continuous multi-turn unwrapped angle via shortest-arc delta
+    float raw = computeRawAngle();
+    unwrappedAngle += wrapAngleDelta(raw - prevRawAngle);
+    prevRawAngle = raw;
 
     Quat qA = bodyA->getOrientation();
     Quat qB = bodyB->getOrientation();
@@ -212,13 +262,12 @@ void HingeJoint::preSolve(float dt) {
     buildOrthonormalBasis(worldAxisA, perp1, perp2);
 
     computePointToPointK(sA->im, sA->invI, rA, sB->im, sB->invI, rB, kLinearInv);
-    angMass1 = angEffMass(perp1, sA->invI, sB->invI);
-    angMass2 = angEffMass(perp2, sA->invI, sB->invI);
+    computeAngular2x2Inv(perp1, perp2, sA->invI, sB->invI, angMassInv);
     axisAngMass = angEffMass(worldAxisA, sA->invI, sB->invI);
 
     limitState = 0;
     if (enableLimit) {
-        float angle = getJointAngle();
+        float angle = unwrappedAngle;
         if (angle <= lowerAngle) limitState = -1;
         else if (angle >= upperAngle) limitState = 1;
         else limitImpulse = 0.0f;
@@ -262,18 +311,16 @@ void HingeJoint::solveFast() {
         applyAngularImpulsePair(sA, sB, worldAxisA * dLambda);
     }
 
-    // 3. 2-DOF angular axis alignment (perp1, perp2)
+    // 3. Coupled 2x2 angular axis alignment (perp1, perp2)
     Vec3 dw = sB->w - sA->w;
-    if (angMass1 > 0.0f) {
-        float d1 = -angMass1 * dw.dot(perp1);
+    float c1 = dw.dot(perp1);
+    float c2 = dw.dot(perp2);
+    float d1 = -(angMassInv[0] * c1 + angMassInv[1] * c2);
+    float d2 = -(angMassInv[1] * c1 + angMassInv[2] * c2);
+    if (d1 != 0.0f || d2 != 0.0f) {
         angImpulse1 += d1;
-        applyAngularImpulsePair(sA, sB, perp1 * d1);
-    }
-    dw = sB->w - sA->w;
-    if (angMass2 > 0.0f) {
-        float d2 = -angMass2 * dw.dot(perp2);
         angImpulse2 += d2;
-        applyAngularImpulsePair(sA, sB, perp2 * d2);
+        applyAngularImpulsePair(sA, sB, perp1 * d1 + perp2 * d2);
     }
 
     // 4. 3-DOF point-to-point linear anchor lock
@@ -295,22 +342,27 @@ void HingeJoint::solvePosition() {
     SymMat3 invIA = bodyA->getWorldInverseInertia();
     SymMat3 invIB = bodyB->getWorldInverseInertia();
 
-    // Axis alignment correction
+    // Coupled 2x2 axis alignment correction
     Vec3 aA = qA.rotate(localAxisA).normalized();
     Vec3 aB = qB.rotate(localAxisB).normalized();
     Vec3 axisErr = aA.cross(aB);
-    float errMag = axisErr.magnitude();
-    if (errMag > 1e-4f) {
-        Vec3 dir = axisErr * (1.0f / errMag);
-        float m = angEffMass(dir, invIA, invIB);
-        Vec3 imp = dir * (-errMag * BAUMGARTE_FACTOR * m);
+    if (axisErr.magnitudeSquared() > 1e-10f) {
+        Vec3 u, v;
+        buildOrthonormalBasis(aA, u, v);
+        float mInv[3];
+        computeAngular2x2Inv(u, v, invIA, invIB, mInv);
+        float e1 = axisErr.dot(u);
+        float e2 = axisErr.dot(v);
+        float l1 = -(mInv[0] * e1 + mInv[1] * e2) * BAUMGARTE_FACTOR;
+        float l2 = -(mInv[1] * e1 + mInv[2] * e2) * BAUMGARTE_FACTOR;
+        Vec3 imp = u * l1 + v * l2;
         if (imA > 0.0f) qA = qA.integrate(-(invIA * imp), 1.0f);
         if (imB > 0.0f) qB = qB.integrate(invIB * imp, 1.0f);
         if (imA > 0.0f) bodyA->setOrientationInternal(qA);
         if (imB > 0.0f) bodyB->setOrientationInternal(qB);
     }
 
-    // Limit angle position correction
+    // Limit angle position correction (uses continuous unwrapped angle)
     if (enableLimit) {
         float angle = getJointAngle();
         float C = 0.0f;
@@ -324,6 +376,11 @@ void HingeJoint::solvePosition() {
             if (imB > 0.0f) bodyB->setOrientationInternal(bodyB->getOrientation().integrate(invIB * imp, 1.0f));
         }
     }
+
+    // Keep unwrapped tracking synchronized after position integration/correction
+    float raw = computeRawAngle();
+    unwrappedAngle += wrapAngleDelta(raw - prevRawAngle);
+    prevRawAngle = raw;
 }
 
 // ==================== DistanceJoint ====================
@@ -474,6 +531,278 @@ void SpringJoint::solvePosition() {
     Vec3 P = n * (-C * BAUMGARTE_FACTOR * m);
     if (imA > 0.0f) bodyA->setPositionInternal(bodyA->getPosition() - P * imA);
     if (imB > 0.0f) bodyB->setPositionInternal(bodyB->getPosition() + P * imB);
+}
+
+void SpringJoint::preSolveBatchSIMD(SpringSimdBatch& batch, float dt) {
+    alignas(16) float posAxA[4] = {}, posAyA[4] = {}, posAzA[4] = {};
+    alignas(16) float posBxA[4] = {}, posByA[4] = {}, posBzA[4] = {};
+    alignas(16) float lenA[4] = {}, freqA[4] = {}, dampA[4] = {}, actA[4] = {};
+
+    for (int k = 0; k < 4; ++k) {
+        SpringJoint* sp = batch.ptrs[k];
+        batch.sA[k] = nullptr;
+        batch.sB[k] = nullptr;
+        batch.imA[k] = 0.0f; batch.imB[k] = 0.0f;
+        batch.iAxx[k] = batch.iAyy[k] = batch.iAzz[k] = batch.iAxy[k] = batch.iAxz[k] = batch.iAyz[k] = 0.0f;
+        batch.iBxx[k] = batch.iByy[k] = batch.iBzz[k] = batch.iBxy[k] = batch.iBxz[k] = batch.iByz[k] = 0.0f;
+        batch.rAx[k] = batch.rAy[k] = batch.rAz[k] = 0.0f;
+        batch.rBx[k] = batch.rBy[k] = batch.rBz[k] = 0.0f;
+        batch.accumulatedImpulse[k] = 0.0f;
+
+        if (!sp || !sp->bodyA || !sp->bodyB || dt <= 0.0f) continue;
+        SolverData* sA = static_cast<SolverData*>(sp->context.a);
+        SolverData* sB = static_cast<SolverData*>(sp->context.b);
+        if (!sA || !sB) continue;
+
+        batch.sA[k] = sA;
+        batch.sB[k] = sB;
+        actA[k] = 1.0f;
+
+        Vec3 rA = sp->bodyA->getOrientation().rotate(sp->localAnchorA);
+        Vec3 rB = sp->bodyB->getOrientation().rotate(sp->localAnchorB);
+        batch.rAx[k] = rA.x; batch.rAy[k] = rA.y; batch.rAz[k] = rA.z;
+        batch.rBx[k] = rB.x; batch.rBy[k] = rB.y; batch.rBz[k] = rB.z;
+
+        Vec3 pA = sp->bodyA->getPosition();
+        Vec3 pB = sp->bodyB->getPosition();
+        posAxA[k] = pA.x; posAyA[k] = pA.y; posAzA[k] = pA.z;
+        posBxA[k] = pB.x; posByA[k] = pB.y; posBzA[k] = pB.z;
+
+        batch.imA[k] = sA->im;
+        batch.imB[k] = sB->im;
+        batch.iAxx[k] = sA->invI.xx; batch.iAyy[k] = sA->invI.yy; batch.iAzz[k] = sA->invI.zz;
+        batch.iAxy[k] = sA->invI.xy; batch.iAxz[k] = sA->invI.xz; batch.iAyz[k] = sA->invI.yz;
+        batch.iBxx[k] = sB->invI.xx; batch.iByy[k] = sB->invI.yy; batch.iBzz[k] = sB->invI.zz;
+        batch.iBxy[k] = sB->invI.xy; batch.iBxz[k] = sB->invI.xz; batch.iByz[k] = sB->invI.yz;
+
+        lenA[k] = sp->length;
+        freqA[k] = sp->frequencyHz;
+        dampA[k] = sp->dampingRatio;
+    }
+
+    const V128 vZero = v128_splat_f32(0.0f);
+    const V128 vOne = v128_splat_f32(1.0f);
+    const V128 vTwo = v128_splat_f32(2.0f);
+    const V128 vTwoPi = v128_splat_f32(TWO_PI);
+    const V128 vDt = v128_splat_f32(dt);
+    const V128 vEpsDist = v128_splat_f32(1e-6f);
+    const V128 vEpsMass = v128_splat_f32(1e-8f);
+
+    V128 active = v128_gt_f32(v128_load_f32(actA), vZero);
+    V128 rAx = v128_load_f32(batch.rAx), rAy = v128_load_f32(batch.rAy), rAz = v128_load_f32(batch.rAz);
+    V128 rBx = v128_load_f32(batch.rBx), rBy = v128_load_f32(batch.rBy), rBz = v128_load_f32(batch.rBz);
+    V128 posAx = v128_load_f32(posAxA), posAy = v128_load_f32(posAyA), posAz = v128_load_f32(posAzA);
+    V128 posBx = v128_load_f32(posBxA), posBy = v128_load_f32(posByA), posBz = v128_load_f32(posBzA);
+    V128 imA = v128_load_f32(batch.imA), imB = v128_load_f32(batch.imB);
+    V128 iAxx = v128_load_f32(batch.iAxx), iAyy = v128_load_f32(batch.iAyy), iAzz = v128_load_f32(batch.iAzz);
+    V128 iAxy = v128_load_f32(batch.iAxy), iAxz = v128_load_f32(batch.iAxz), iAyz = v128_load_f32(batch.iAyz);
+    V128 iBxx = v128_load_f32(batch.iBxx), iByy = v128_load_f32(batch.iByy), iBzz = v128_load_f32(batch.iBzz);
+    V128 iBxy = v128_load_f32(batch.iBxy), iBxz = v128_load_f32(batch.iBxz), iByz = v128_load_f32(batch.iByz);
+    V128 len = v128_load_f32(lenA), freq = v128_load_f32(freqA), dampRatio = v128_load_f32(dampA);
+
+    V128 dx = v128_sub_f32(v128_add_f32(posBx, rBx), v128_add_f32(posAx, rAx));
+    V128 dy = v128_sub_f32(v128_add_f32(posBy, rBy), v128_add_f32(posAy, rAy));
+    V128 dz = v128_sub_f32(v128_add_f32(posBz, rBz), v128_add_f32(posAz, rAz));
+    V128 dist = v128_mag3_f32(dx, dy, dz);
+    V128 hasDist = v128_gt_f32(dist, vEpsDist);
+    V128 invDist = v128_div_f32(vOne, v128_select(hasDist, dist, vOne));
+    V128 ax = v128_select(hasDist, v128_mul_f32(dx, invDist), vZero);
+    V128 ay = v128_select(hasDist, v128_mul_f32(dy, invDist), vOne);
+    V128 az = v128_select(hasDist, v128_mul_f32(dz, invDist), vZero);
+
+    V128 rnAx = v128_cross3_x(rAx, rAy, rAz, ax, ay, az);
+    V128 rnAy = v128_cross3_y(rAx, rAy, rAz, ax, ay, az);
+    V128 rnAz = v128_cross3_z(rAx, rAy, rAz, ax, ay, az);
+    V128 rnBx = v128_cross3_x(rBx, rBy, rBz, ax, ay, az);
+    V128 rnBy = v128_cross3_y(rBx, rBy, rBz, ax, ay, az);
+    V128 rnBz = v128_cross3_z(rBx, rBy, rBz, ax, ay, az);
+
+    V128 iRnAx, iRnAy, iRnAz, iRnBx, iRnBy, iRnBz;
+    simdSymMat3Mul(iAxx, iAyy, iAzz, iAxy, iAxz, iAyz, rnAx, rnAy, rnAz, iRnAx, iRnAy, iRnAz);
+    simdSymMat3Mul(iBxx, iByy, iBzz, iBxy, iBxz, iByz, rnBx, rnBy, rnBz, iRnBx, iRnBy, iRnBz);
+
+    V128 angA = v128_dot3_f32(rnAx, rnAy, rnAz, iRnAx, iRnAy, iRnAz);
+    V128 angB = v128_dot3_f32(rnBx, rnBy, rnBz, iRnBx, iRnBy, iRnBz);
+    V128 invM = v128_add_f32(v128_add_f32(imA, imB), v128_add_f32(angA, angB));
+
+    V128 validM = v128_and(active, v128_gt_f32(invM, vEpsMass));
+    V128 safeInvM = v128_select(validM, invM, vOne);
+    V128 mass = v128_div_f32(vOne, safeInvM);
+    V128 C = v128_sub_f32(dist, len);
+
+    V128 isSoft = v128_gt_f32(freq, vZero);
+    V128 omega = v128_mul_f32(vTwoPi, freq);
+    V128 damp = v128_mul_f32(v128_mul_f32(vTwo, mass), v128_mul_f32(dampRatio, omega));
+    V128 stiff = v128_mul_f32(mass, v128_mul_f32(omega, omega));
+    V128 denom = v128_mul_f32(vDt, v128_add_f32(damp, v128_mul_f32(vDt, stiff)));
+    V128 validDenom = v128_gt_f32(denom, vEpsMass);
+    V128 gammaSoft = v128_select(validDenom, v128_div_f32(vOne, v128_select(validDenom, denom, vOne)), vZero);
+    V128 biasSoft = v128_mul_f32(v128_mul_f32(C, vDt), v128_mul_f32(stiff, gammaSoft));
+    V128 effSoft = v128_div_f32(vOne, v128_add_f32(safeInvM, gammaSoft));
+
+    V128 gamma = v128_select(validM, v128_select(isSoft, gammaSoft, vZero), vZero);
+    V128 bias = v128_select(validM, v128_select(isSoft, biasSoft, vZero), vZero);
+    V128 effMass = v128_select(validM, v128_select(isSoft, effSoft, mass), vZero);
+
+    v128_store_f32(batch.ax, ax);
+    v128_store_f32(batch.ay, ay);
+    v128_store_f32(batch.az, az);
+    v128_store_f32(batch.effectiveMass, effMass);
+    v128_store_f32(batch.gamma, gamma);
+    v128_store_f32(batch.bias, bias);
+
+    for (int k = 0; k < 4; ++k) {
+        SpringJoint* sp = batch.ptrs[k];
+        if (!sp || !batch.sA[k] || !batch.sB[k]) continue;
+        sp->rA = {batch.rAx[k], batch.rAy[k], batch.rAz[k]};
+        sp->rB = {batch.rBx[k], batch.rBy[k], batch.rBz[k]};
+        sp->axis = {batch.ax[k], batch.ay[k], batch.az[k]};
+        sp->effectiveMass = batch.effectiveMass[k];
+        sp->gamma = batch.gamma[k];
+        sp->bias = batch.bias[k];
+        if (sp->effectiveMass > 0.0f) {
+            sp->accumulatedImpulse = 0.0f;
+        }
+    }
+}
+
+void SpringJoint::solveFastBatchSIMD(SpringSimdBatch& batch, bool writeBackImpulses) {
+    alignas(16) float vAxA[4] = {}, vAyA[4] = {}, vAzA[4] = {};
+    alignas(16) float wAxA[4] = {}, wAyA[4] = {}, wAzA[4] = {};
+    alignas(16) float vBxA[4] = {}, vByA[4] = {}, vBzA[4] = {};
+    alignas(16) float wBxA[4] = {}, wByA[4] = {}, wBzA[4] = {};
+
+    for (int k = 0; k < 4; ++k) {
+        if (batch.sA[k]) {
+            vAxA[k] = batch.sA[k]->v.x; vAyA[k] = batch.sA[k]->v.y; vAzA[k] = batch.sA[k]->v.z;
+            wAxA[k] = batch.sA[k]->w.x; wAyA[k] = batch.sA[k]->w.y; wAzA[k] = batch.sA[k]->w.z;
+        }
+        if (batch.sB[k]) {
+            vBxA[k] = batch.sB[k]->v.x; vByA[k] = batch.sB[k]->v.y; vBzA[k] = batch.sB[k]->v.z;
+            wBxA[k] = batch.sB[k]->w.x; wByA[k] = batch.sB[k]->w.y; wBzA[k] = batch.sB[k]->w.z;
+        }
+    }
+
+    const V128 vZero = v128_splat_f32(0.0f);
+    V128 rAx = v128_load_f32(batch.rAx), rAy = v128_load_f32(batch.rAy), rAz = v128_load_f32(batch.rAz);
+    V128 rBx = v128_load_f32(batch.rBx), rBy = v128_load_f32(batch.rBy), rBz = v128_load_f32(batch.rBz);
+    V128 ax = v128_load_f32(batch.ax), ay = v128_load_f32(batch.ay), az = v128_load_f32(batch.az);
+    V128 imA = v128_load_f32(batch.imA), imB = v128_load_f32(batch.imB);
+    V128 iAxx = v128_load_f32(batch.iAxx), iAyy = v128_load_f32(batch.iAyy), iAzz = v128_load_f32(batch.iAzz);
+    V128 iAxy = v128_load_f32(batch.iAxy), iAxz = v128_load_f32(batch.iAxz), iAyz = v128_load_f32(batch.iAyz);
+    V128 iBxx = v128_load_f32(batch.iBxx), iByy = v128_load_f32(batch.iByy), iBzz = v128_load_f32(batch.iBzz);
+    V128 iBxy = v128_load_f32(batch.iBxy), iBxz = v128_load_f32(batch.iBxz), iByz = v128_load_f32(batch.iByz);
+    V128 effMass = v128_load_f32(batch.effectiveMass);
+    V128 gamma = v128_load_f32(batch.gamma);
+    V128 bias = v128_load_f32(batch.bias);
+    V128 accImp = v128_load_f32(batch.accumulatedImpulse);
+
+    V128 vAx = v128_load_f32(vAxA), vAy = v128_load_f32(vAyA), vAz = v128_load_f32(vAzA);
+    V128 wAx = v128_load_f32(wAxA), wAy = v128_load_f32(wAyA), wAz = v128_load_f32(wAzA);
+    V128 vBx = v128_load_f32(vBxA), vBy = v128_load_f32(vByA), vBz = v128_load_f32(vBzA);
+    V128 wBx = v128_load_f32(wBxA), wBy = v128_load_f32(wByA), wBz = v128_load_f32(wBzA);
+
+    V128 relVx = v128_sub_f32(v128_add_f32(vBx, v128_cross3_x(wBx, wBy, wBz, rBx, rBy, rBz)),
+                              v128_add_f32(vAx, v128_cross3_x(wAx, wAy, wAz, rAx, rAy, rAz)));
+    V128 relVy = v128_sub_f32(v128_add_f32(vBy, v128_cross3_y(wBx, wBy, wBz, rBx, rBy, rBz)),
+                              v128_add_f32(vAy, v128_cross3_y(wAx, wAy, wAz, rAx, rAy, rAz)));
+    V128 relVz = v128_sub_f32(v128_add_f32(vBz, v128_cross3_z(wBx, wBy, wBz, rBx, rBy, rBz)),
+                              v128_add_f32(vAz, v128_cross3_z(wAx, wAy, wAz, rAx, rAy, rAz)));
+    V128 Cdot = v128_dot3_f32(relVx, relVy, relVz, ax, ay, az);
+
+    V128 active = v128_gt_f32(effMass, vZero);
+    V128 rhs = v128_add_f32(Cdot, v128_add_f32(bias, v128_mul_f32(gamma, accImp)));
+    V128 dLambda = v128_select(active, v128_mul_f32(v128_neg_f32(effMass), rhs), vZero);
+    V128 newAcc = v128_add_f32(accImp, dLambda);
+
+    V128 Px = v128_mul_f32(ax, dLambda);
+    V128 Py = v128_mul_f32(ay, dLambda);
+    V128 Pz = v128_mul_f32(az, dLambda);
+
+    vAx = v128_sub_f32(vAx, v128_mul_f32(Px, imA));
+    vAy = v128_sub_f32(vAy, v128_mul_f32(Py, imA));
+    vAz = v128_sub_f32(vAz, v128_mul_f32(Pz, imA));
+    V128 dwAx, dwAy, dwAz;
+    simdSymMat3Mul(iAxx, iAyy, iAzz, iAxy, iAxz, iAyz,
+                   v128_cross3_x(rAx, rAy, rAz, Px, Py, Pz),
+                   v128_cross3_y(rAx, rAy, rAz, Px, Py, Pz),
+                   v128_cross3_z(rAx, rAy, rAz, Px, Py, Pz),
+                   dwAx, dwAy, dwAz);
+    wAx = v128_sub_f32(wAx, dwAx);
+    wAy = v128_sub_f32(wAy, dwAy);
+    wAz = v128_sub_f32(wAz, dwAz);
+
+    vBx = v128_add_f32(vBx, v128_mul_f32(Px, imB));
+    vBy = v128_add_f32(vBy, v128_mul_f32(Py, imB));
+    vBz = v128_add_f32(vBz, v128_mul_f32(Pz, imB));
+    V128 dwBx, dwBy, dwBz;
+    simdSymMat3Mul(iBxx, iByy, iBzz, iBxy, iBxz, iByz,
+                   v128_cross3_x(rBx, rBy, rBz, Px, Py, Pz),
+                   v128_cross3_y(rBx, rBy, rBz, Px, Py, Pz),
+                   v128_cross3_z(rBx, rBy, rBz, Px, Py, Pz),
+                   dwBx, dwBy, dwBz);
+    wBx = v128_add_f32(wBx, dwBx);
+    wBy = v128_add_f32(wBy, dwBy);
+    wBz = v128_add_f32(wBz, dwBz);
+
+    v128_store_f32(batch.accumulatedImpulse, newAcc);
+
+    alignas(16) float outVAx[4], outVAy[4], outVAz[4], outWAx[4], outWAy[4], outWAz[4];
+    alignas(16) float outVBx[4], outVBy[4], outVBz[4], outWBx[4], outWBy[4], outWBz[4];
+    v128_store_f32(outVAx, vAx); v128_store_f32(outVAy, vAy); v128_store_f32(outVAz, vAz);
+    v128_store_f32(outWAx, wAx); v128_store_f32(outWAy, wAy); v128_store_f32(outWAz, wAz);
+    v128_store_f32(outVBx, vBx); v128_store_f32(outVBy, vBy); v128_store_f32(outVBz, vBz);
+    v128_store_f32(outWBx, wBx); v128_store_f32(outWBy, wBy); v128_store_f32(outWBz, wBz);
+
+    for (int k = 0; k < 4; ++k) {
+        if (batch.sA[k] && batch.sA[k]->im > 0.0f) {
+            batch.sA[k]->v = {outVAx[k], outVAy[k], outVAz[k]};
+            batch.sA[k]->w = {outWAx[k], outWAy[k], outWAz[k]};
+        }
+        if (batch.sB[k] && batch.sB[k]->im > 0.0f) {
+            batch.sB[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
+            batch.sB[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
+        }
+        if (writeBackImpulses && batch.ptrs[k] && batch.effectiveMass[k] > 0.0f) {
+            batch.ptrs[k]->accumulatedImpulse = batch.accumulatedImpulse[k];
+        }
+    }
+}
+
+void SpringJoint::preSolveSIMD(SpringJoint** ptrs, float dt) {
+    SpringSimdBatch batch;
+    batch.count = 4;
+    for (int k = 0; k < 4; ++k) batch.ptrs[k] = ptrs ? ptrs[k] : nullptr;
+    preSolveBatchSIMD(batch, dt);
+}
+
+void SpringJoint::solveFastSIMD(SpringJoint** ptrs) {
+    if (!ptrs) return;
+    SpringSimdBatch batch;
+    batch.count = 4;
+    for (int k = 0; k < 4; ++k) {
+        SpringJoint* sp = ptrs[k];
+        batch.ptrs[k] = sp;
+        if (!sp || !sp->context.a || !sp->context.b || sp->effectiveMass <= 0.0f) continue;
+        SolverData* sA = static_cast<SolverData*>(sp->context.a);
+        SolverData* sB = static_cast<SolverData*>(sp->context.b);
+        batch.sA[k] = sA;
+        batch.sB[k] = sB;
+        batch.rAx[k] = sp->rA.x; batch.rAy[k] = sp->rA.y; batch.rAz[k] = sp->rA.z;
+        batch.rBx[k] = sp->rB.x; batch.rBy[k] = sp->rB.y; batch.rBz[k] = sp->rB.z;
+        batch.ax[k] = sp->axis.x; batch.ay[k] = sp->axis.y; batch.az[k] = sp->axis.z;
+        batch.imA[k] = sA->im;
+        batch.imB[k] = sB->im;
+        batch.iAxx[k] = sA->invI.xx; batch.iAyy[k] = sA->invI.yy; batch.iAzz[k] = sA->invI.zz;
+        batch.iAxy[k] = sA->invI.xy; batch.iAxz[k] = sA->invI.xz; batch.iAyz[k] = sA->invI.yz;
+        batch.iBxx[k] = sB->invI.xx; batch.iByy[k] = sB->invI.yy; batch.iBzz[k] = sB->invI.zz;
+        batch.iBxy[k] = sB->invI.xy; batch.iBxz[k] = sB->invI.xz; batch.iByz[k] = sB->invI.yz;
+        batch.effectiveMass[k] = sp->effectiveMass;
+        batch.gamma[k] = sp->gamma;
+        batch.bias[k] = sp->bias;
+        batch.accumulatedImpulse[k] = sp->accumulatedImpulse;
+    }
+    solveFastBatchSIMD(batch, true);
 }
 
 // ==================== SliderJoint ====================
@@ -671,7 +1000,10 @@ void GearJoint::preSolve(float dt) {
     } else if (joint1->getType() == JointType::SLIDER) {
         auto* sl = static_cast<SliderJoint*>(joint1);
         Vec3 ax = bodyA->getOrientation().rotate(sl->localAxisA).normalized();
+        Vec3 rA = bodyA->getOrientation().rotate(sl->localAnchorA);
+        Vec3 rB = bodyB->getOrientation().rotate(sl->localAnchorB);
         j1LinA = -ax; j1LinB = ax;
+        j1AngA = -rA.cross(ax); j1AngB = rB.cross(ax);
     }
 
     if (joint2->getType() == JointType::HINGE) {
@@ -681,14 +1013,34 @@ void GearJoint::preSolve(float dt) {
     } else if (joint2->getType() == JointType::SLIDER) {
         auto* sl = static_cast<SliderJoint*>(joint2);
         Vec3 ax = bodyC->getOrientation().rotate(sl->localAxisA).normalized();
+        Vec3 rC = bodyC->getOrientation().rotate(sl->localAnchorA);
+        Vec3 rD = bodyD->getOrientation().rotate(sl->localAnchorB);
         j2LinC = -ax * ratio; j2LinD = ax * ratio;
+        j2AngC = -rC.cross(ax) * ratio; j2AngD = rD.cross(ax) * ratio;
     }
 
+    // Sum Jacobians for any aliased dynamic bodies so effective mass J M^-1 J^T is exact
+    Body* bodies[4] = {bodyA, bodyB, bodyC, bodyD};
+    SolverData* sd[4] = {sA, sB, sC, sD};
+    Vec3 jLin[4] = {j1LinA, j1LinB, j2LinC, j2LinD};
+    Vec3 jAng[4] = {j1AngA, j1AngB, j2AngC, j2AngD};
     float k = 0.0f;
-    k += sA->im * j1LinA.magnitudeSquared() + j1AngA.dot(sA->invI * j1AngA);
-    k += sB->im * j1LinB.magnitudeSquared() + j1AngB.dot(sB->invI * j1AngB);
-    k += sC->im * j2LinC.magnitudeSquared() + j2AngC.dot(sC->invI * j2AngC);
-    k += sD->im * j2LinD.magnitudeSquared() + j2AngD.dot(sD->invI * j2AngD);
+    for (int i = 0; i < 4; ++i) {
+        if (!sd[i] || sd[i]->im <= 0.0f) continue;
+        bool handled = false;
+        for (int p = 0; p < i; ++p) {
+            if (bodies[p] == bodies[i]) { handled = true; break; }
+        }
+        if (handled) continue;
+        Vec3 sumLin = jLin[i], sumAng = jAng[i];
+        for (int q = i + 1; q < 4; ++q) {
+            if (bodies[q] == bodies[i]) {
+                sumLin += jLin[q];
+                sumAng += jAng[q];
+            }
+        }
+        k += sd[i]->im * sumLin.magnitudeSquared() + sumAng.dot(sd[i]->invI * sumAng);
+    }
     effectiveMass = (k > 1e-8f) ? (1.0f / k) : 0.0f;
 
     // Warm start

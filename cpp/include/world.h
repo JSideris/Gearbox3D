@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <array>
 #include <utility>
 #include <memory>
 
@@ -50,20 +51,42 @@ struct PairEqual {
     }
 };
 
+struct ContactBatch4 {
+    std::array<ContactConstraint*, 4> ptrs = {nullptr, nullptr, nullptr, nullptr};
+    int count = 0;
+};
+
+struct SpringBatch4 {
+    std::array<SpringJoint*, 4> ptrs = {nullptr, nullptr, nullptr, nullptr};
+    int count = 0;
+};
+
 struct Island {
     std::vector<Body*> bodies;
     std::vector<ContactConstraint*> contacts;
     std::vector<Joint*> joints;
-    std::vector<std::vector<ContactConstraint*>> contactBatches;
-    std::vector<std::vector<Joint*>> jointBatches;
+    std::vector<Joint*> nonSpringJoints;
+    std::vector<SpringJoint*> springJoints;
+    std::vector<ContactBatch4> contactBatches;
+    std::vector<ContactSimdBatch> simdContactBatches;
+    std::vector<ContactConstraint*> scalarContacts;
+    std::vector<SpringBatch4> springBatches;
+    std::vector<SpringSimdBatch> simdSpringBatches;
+    std::vector<SpringJoint*> scalarSprings;
     bool canSleep = false;
 
     void clear() {
         bodies.clear();
         contacts.clear();
         joints.clear();
+        nonSpringJoints.clear();
+        springJoints.clear();
         contactBatches.clear();
-        jointBatches.clear();
+        simdContactBatches.clear();
+        scalarContacts.clear();
+        springBatches.clear();
+        simdSpringBatches.clear();
+        scalarSprings.clear();
         canSleep = false;
     }
 };
@@ -110,6 +133,21 @@ public:
     std::vector<std::pair<Fixture*, Fixture*>> broadPhasePairs;
     std::vector<ContactConstraint> contactConstraints;
     std::vector<Island> islandScratch;
+
+    // Reusable per-step & island-coloring scratchpads (zero hot-path heap allocations)
+    struct QueuedLoad { int index; float fx, fy, fz, tx, ty, tz; };
+    std::vector<QueuedLoad> stepLoadsScratch;
+    std::vector<std::vector<ContactConstraint*>> bodyContactsScratch;
+    std::vector<std::vector<Joint*>> bodyJointsScratch;
+    std::vector<uint8_t> visitedScratch;
+    std::vector<Body*> dfsStackScratch;
+    std::vector<uint64_t> colorMaskScratch;
+    std::vector<uint32_t> colorGenScratch;
+    uint32_t colorGenCounter = 0;
+#ifdef GEARBOX_MT
+    std::vector<Bvh::BroadphaseTask> broadphaseTasksScratch;
+    std::vector<std::vector<std::pair<Fixture*, Fixture*>>> broadphaseLocalPairsScratch;
+#endif
 
     // Temporary maps used during ID defragmentation
     std::unordered_map<int, int> tempBodyIdMap;
@@ -281,6 +319,8 @@ private:
     void _doBroadPhase();
     void _doNarrowPhase(float dt);
     void _buildAndSolveIslands(float dt);
+    void _colorIslandContacts(Island& island, int bodyCount);
+    void _colorIslandSprings(Island& island, int bodyCount);
     void _solveIsland(Island& island, float dt);
     void _evaluateSleeping(Island& island, float dt);
     void _doContactManagement();

@@ -93,7 +93,12 @@ void World::createSliderJoint(int id, int bodyAId, int bodyBId,
 void World::createGearJoint(int id, int joint1Id, int joint2Id, float ratio) {
     Joint* j1 = getJoint(joint1Id);
     Joint* j2 = getJoint(joint2Id);
-    if (!j1 || !j2) return;
+    if (!j1 || !j2 || j1 == j2) return;
+    auto isValidGearTarget = [](const Joint* j) {
+        JointType t = j->getType();
+        return t == JointType::HINGE || t == JointType::SLIDER;
+    };
+    if (!isValidGearTarget(j1) || !isValidGearTarget(j2)) return;
     registerJoint(*this, id, std::make_unique<GearJoint>(id, j1, j2, ratio));
 }
 

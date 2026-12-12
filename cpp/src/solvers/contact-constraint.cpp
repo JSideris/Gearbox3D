@@ -402,14 +402,9 @@ inline V128 simdAngEffMass(
 
 } // namespace
 
-void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb) {
-    // 4-wide Highway SIMD preSolve for graph-colored independent contacts.
-    alignas(16) float nxA[4] = {}, nyA[4] = {}, nzA[4] = {};
-    alignas(16) float t1xA[4] = {}, t1yA[4] = {}, t1zA[4] = {};
-    alignas(16) float t2xA[4] = {}, t2yA[4] = {}, t2zA[4] = {};
-    alignas(16) float imAA[4] = {}, imBA[4] = {};
-    alignas(16) float iAxxA[4] = {}, iAyyA[4] = {}, iAzzA[4] = {}, iAxyA[4] = {}, iAxzA[4] = {}, iAyzA[4] = {};
-    alignas(16) float iBxxA[4] = {}, iByyA[4] = {}, iBzzA[4] = {}, iBxyA[4] = {}, iBxzA[4] = {}, iByzA[4] = {};
+void ContactConstraint::preSolveBatchSIMD(ContactSimdBatch& batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb) {
+    // 4-wide Highway SIMD preSolve that populates a pre-packed ContactSimdBatch ONCE
+    // so solveFastBatchSIMD does zero per-iteration gather of static contact/body constants.
     alignas(16) float posAxA[4] = {}, posAyA[4] = {}, posAzA[4] = {};
     alignas(16) float posBxA[4] = {}, posByA[4] = {}, posBzA[4] = {};
     alignas(16) float vAxA[4] = {}, vAyA[4] = {}, vAzA[4] = {};
@@ -421,42 +416,59 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
     alignas(16) float fwBxA[4] = {}, fwByA[4] = {}, fwBzA[4] = {};
     alignas(16) float restA[4] = {}, cumCorrA[4] = {}, closingGravA[4] = {};
 
-    SolverData* sAs[4] = {};
-    SolverData* sBs[4] = {};
     bool suppressWake[4] = {};
     bool recentWake[4] = {};
     int maxPts = 0;
+    bool anyFriction = false;
 
     for (int k = 0; k < 4; ++k) {
-        ContactConstraint* c = batch[k];
+        batch.sA[k] = nullptr;
+        batch.sB[k] = nullptr;
+        batch.nx[k] = batch.ny[k] = batch.nz[k] = 0.0f;
+        batch.t1x[k] = batch.t1y[k] = batch.t1z[k] = 0.0f;
+        batch.t2x[k] = batch.t2y[k] = batch.t2z[k] = 0.0f;
+        batch.imA[k] = batch.imB[k] = 0.0f;
+        batch.iAxx[k] = batch.iAyy[k] = batch.iAzz[k] = batch.iAxy[k] = batch.iAxz[k] = batch.iAyz[k] = 0.0f;
+        batch.iBxx[k] = batch.iByy[k] = batch.iBzz[k] = batch.iBxy[k] = batch.iBxz[k] = batch.iByz[k] = 0.0f;
+        batch.sFric[k] = batch.kFric[k] = 0.0f;
+
+        ContactConstraint* c = batch.ptrs[k];
         if (!c || !c->a || !c->b || c->pointCount <= 0) continue;
         c->buildTangentBasis();
         maxPts = std::max(maxPts, c->pointCount);
 
-        sAs[k] = static_cast<SolverData*>(c->context.a);
-        sBs[k] = static_cast<SolverData*>(c->context.b);
-        nxA[k] = c->normal.x; nyA[k] = c->normal.y; nzA[k] = c->normal.z;
-        t1xA[k] = c->tangent1.x; t1yA[k] = c->tangent1.y; t1zA[k] = c->tangent1.z;
-        t2xA[k] = c->tangent2.x; t2yA[k] = c->tangent2.y; t2zA[k] = c->tangent2.z;
+        SolverData* sA = static_cast<SolverData*>(c->context.a);
+        SolverData* sB = static_cast<SolverData*>(c->context.b);
+        batch.sA[k] = sA;
+        batch.sB[k] = sB;
 
-        imAA[k] = sAs[k] ? sAs[k]->im : c->a->getInverseMass();
-        imBA[k] = sBs[k] ? sBs[k]->im : c->b->getInverseMass();
-        SymMat3 invIA = sAs[k] ? sAs[k]->invI : c->a->getWorldInverseInertia();
-        SymMat3 invIB = sBs[k] ? sBs[k]->invI : c->b->getWorldInverseInertia();
-        iAxxA[k] = invIA.xx; iAyyA[k] = invIA.yy; iAzzA[k] = invIA.zz;
-        iAxyA[k] = invIA.xy; iAxzA[k] = invIA.xz; iAyzA[k] = invIA.yz;
-        iBxxA[k] = invIB.xx; iByyA[k] = invIB.yy; iBzzA[k] = invIB.zz;
-        iBxyA[k] = invIB.xy; iBxzA[k] = invIB.xz; iByzA[k] = invIB.yz;
+        batch.nx[k] = c->normal.x; batch.ny[k] = c->normal.y; batch.nz[k] = c->normal.z;
+        batch.t1x[k] = c->tangent1.x; batch.t1y[k] = c->tangent1.y; batch.t1z[k] = c->tangent1.z;
+        batch.t2x[k] = c->tangent2.x; batch.t2y[k] = c->tangent2.y; batch.t2z[k] = c->tangent2.z;
+
+        bool fric = enableFriction && (c->a ? c->a->world.hasFriction : true);
+        if (fric && c->staticFriction > 0.0f) anyFriction = true;
+        batch.sFric[k] = fric ? c->staticFriction : 0.0f;
+        batch.kFric[k] = fric ? c->kineticFriction : 0.0f;
+
+        batch.imA[k] = sA ? sA->im : c->a->getInverseMass();
+        batch.imB[k] = sB ? sB->im : c->b->getInverseMass();
+        SymMat3 invIA = sA ? sA->invI : c->a->getWorldInverseInertia();
+        SymMat3 invIB = sB ? sB->invI : c->b->getWorldInverseInertia();
+        batch.iAxx[k] = invIA.xx; batch.iAyy[k] = invIA.yy; batch.iAzz[k] = invIA.zz;
+        batch.iAxy[k] = invIA.xy; batch.iAxz[k] = invIA.xz; batch.iAyz[k] = invIA.yz;
+        batch.iBxx[k] = invIB.xx; batch.iByy[k] = invIB.yy; batch.iBzz[k] = invIB.zz;
+        batch.iBxy[k] = invIB.xy; batch.iBxz[k] = invIB.xz; batch.iByz[k] = invIB.yz;
 
         Vec3 pA = c->a->getPosition();
         Vec3 pB = c->b->getPosition();
         posAxA[k] = pA.x; posAyA[k] = pA.y; posAzA[k] = pA.z;
         posBxA[k] = pB.x; posByA[k] = pB.y; posBzA[k] = pB.z;
 
-        Vec3 vA = sAs[k] ? sAs[k]->v : c->a->getVelocity();
-        Vec3 wA = sAs[k] ? sAs[k]->w : c->a->getAngularVelocity();
-        Vec3 vB = sBs[k] ? sBs[k]->v : c->b->getVelocity();
-        Vec3 wB = sBs[k] ? sBs[k]->w : c->b->getAngularVelocity();
+        Vec3 vA = sA ? sA->v : c->a->getVelocity();
+        Vec3 wA = sA ? sA->w : c->a->getAngularVelocity();
+        Vec3 vB = sB ? sB->v : c->b->getVelocity();
+        Vec3 wB = sB ? sB->w : c->b->getAngularVelocity();
         vAxA[k] = vA.x; vAyA[k] = vA.y; vAzA[k] = vA.z;
         wAxA[k] = wA.x; wAyA[k] = wA.y; wAzA[k] = wA.z;
         vBxA[k] = vB.x; vByA[k] = vB.y; vBzA[k] = vB.z;
@@ -464,7 +476,7 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
 
         Vec3 fDiff = c->b->getForceVelocity() - c->a->getForceVelocity();
         fDiffxA[k] = fDiff.x; fDiffyA[k] = fDiff.y; fDiffzA[k] = fDiff.z;
-        if (imAA[k] > 0.0f) {
+        if (batch.imA[k] > 0.0f) {
             const auto& fd = c->a->world.liveBodyFloatData;
             Vec3 tauA{
                 fd[GET_BODY_FDATA_INDEX(c->a->worldIndex, BODY_FDATA_TX)],
@@ -474,7 +486,7 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
             Vec3 fwA = (invIA * tauA) * dt;
             fwAxA[k] = fwA.x; fwAyA[k] = fwA.y; fwAzA[k] = fwA.z;
         }
-        if (imBA[k] > 0.0f) {
+        if (batch.imB[k] > 0.0f) {
             const auto& fd = c->b->world.liveBodyFloatData;
             Vec3 tauB{
                 fd[GET_BODY_FDATA_INDEX(c->b->worldIndex, BODY_FDATA_TX)],
@@ -488,24 +500,26 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
         int posIters = c->a->world.positionIterations;
         cumCorrA[k] = (posIters > 0) ? (1.0f - std::pow(1.0f - BAUMGARTE_FACTOR, static_cast<float>(posIters))) : 0.0f;
 
-        float scaleA = imAA[k] > 0.0f ? c->a->getGravityScale() : 0.0f;
-        float scaleB = imBA[k] > 0.0f ? c->b->getGravityScale() : 0.0f;
+        float scaleA = batch.imA[k] > 0.0f ? c->a->getGravityScale() : 0.0f;
+        float scaleB = batch.imB[k] > 0.0f ? c->b->getGravityScale() : 0.0f;
         closingGravA[k] = (scaleA - scaleB) * c->a->world.getGravity().dot(c->normal) * dt;
         suppressWake[k] = suppressBounceOnSupportedWake(*c);
         recentWake[k] = contactRecentlyAwakened(*c);
     }
 
+    batch.maxPts = maxPts;
+    batch.enableFriction = anyFriction;
     if (maxPts == 0) return;
 
-    V128 nx = v128_load_f32(nxA), ny = v128_load_f32(nyA), nz = v128_load_f32(nzA);
-    V128 t1x = v128_load_f32(t1xA), t1y = v128_load_f32(t1yA), t1z = v128_load_f32(t1zA);
-    V128 t2x = v128_load_f32(t2xA), t2y = v128_load_f32(t2yA), t2z = v128_load_f32(t2zA);
-    V128 imA = v128_load_f32(imAA), imB = v128_load_f32(imBA);
+    V128 nx = v128_load_f32(batch.nx), ny = v128_load_f32(batch.ny), nz = v128_load_f32(batch.nz);
+    V128 t1x = v128_load_f32(batch.t1x), t1y = v128_load_f32(batch.t1y), t1z = v128_load_f32(batch.t1z);
+    V128 t2x = v128_load_f32(batch.t2x), t2y = v128_load_f32(batch.t2y), t2z = v128_load_f32(batch.t2z);
+    V128 imA = v128_load_f32(batch.imA), imB = v128_load_f32(batch.imB);
     V128 imSum = v128_add_f32(imA, imB);
-    V128 iAxx = v128_load_f32(iAxxA), iAyy = v128_load_f32(iAyyA), iAzz = v128_load_f32(iAzzA);
-    V128 iAxy = v128_load_f32(iAxyA), iAxz = v128_load_f32(iAxzA), iAyz = v128_load_f32(iAyzA);
-    V128 iBxx = v128_load_f32(iBxxA), iByy = v128_load_f32(iByyA), iBzz = v128_load_f32(iBzzA);
-    V128 iBxy = v128_load_f32(iBxyA), iBxz = v128_load_f32(iBxzA), iByz = v128_load_f32(iByzA);
+    V128 iAxx = v128_load_f32(batch.iAxx), iAyy = v128_load_f32(batch.iAyy), iAzz = v128_load_f32(batch.iAzz);
+    V128 iAxy = v128_load_f32(batch.iAxy), iAxz = v128_load_f32(batch.iAxz), iAyz = v128_load_f32(batch.iAyz);
+    V128 iBxx = v128_load_f32(batch.iBxx), iByy = v128_load_f32(batch.iByy), iBzz = v128_load_f32(batch.iBzz);
+    V128 iBxy = v128_load_f32(batch.iBxy), iBxz = v128_load_f32(batch.iBxz), iByz = v128_load_f32(batch.iByz);
     V128 posAx = v128_load_f32(posAxA), posAy = v128_load_f32(posAyA), posAz = v128_load_f32(posAzA);
     V128 posBx = v128_load_f32(posBxA), posBy = v128_load_f32(posByA), posBz = v128_load_f32(posBzA);
     V128 vAx = v128_load_f32(vAxA), vAy = v128_load_f32(vAyA), vAz = v128_load_f32(vAzA);
@@ -525,7 +539,7 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
     const bool useKrb = enableKrb;
 #endif
 
-    // Note: keep original initial velocities for vn computation across manifold points (matches scalar preSolve!)
+    // Keep original initial velocities for vn computation across manifold points (matches scalar preSolve!)
     V128 curVAx = vAx, curVAy = vAy, curVAz = vAz;
     V128 curWAx = wAx, curWAy = wAy, curWAz = wAz;
     V128 curVBx = vBx, curVBy = vBy, curVBz = vBz;
@@ -534,10 +548,10 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
     for (int p = 0; p < maxPts; ++p) {
         alignas(16) float ptxA[4] = {}, ptyA[4] = {}, ptzA[4] = {};
         for (int k = 0; k < 4; ++k) {
-            if (batch[k] && p < batch[k]->pointCount) {
-                ptxA[k] = batch[k]->points[p].point.x;
-                ptyA[k] = batch[k]->points[p].point.y;
-                ptzA[k] = batch[k]->points[p].point.z;
+            if (batch.ptrs[k] && p < batch.ptrs[k]->pointCount) {
+                ptxA[k] = batch.ptrs[k]->points[p].point.x;
+                ptyA[k] = batch.ptrs[k]->points[p].point.y;
+                ptzA[k] = batch.ptrs[k]->points[p].point.z;
             }
         }
         V128 ptx = v128_load_f32(ptxA), pty = v128_load_f32(ptyA), ptz = v128_load_f32(ptzA);
@@ -574,24 +588,32 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
                                 v128_cross3_z(fwAx, fwAy, fwAz, rAx, rAy, rAz));
         V128 forceVnV = v128_dot3_f32(fpx, fpy, fpz, nx, ny, nz);
 
-        alignas(16) float rAxO[4], rAyO[4], rAzO[4], rBxO[4], rByO[4], rBzO[4];
-        alignas(16) float nmO[4], tm1O[4], tm2O[4], vnO[4], forceVnO[4];
-        v128_store_f32(rAxO, rAx); v128_store_f32(rAyO, rAy); v128_store_f32(rAzO, rAz);
-        v128_store_f32(rBxO, rBx); v128_store_f32(rByO, rBy); v128_store_f32(rBzO, rBz);
-        v128_store_f32(nmO, nm); v128_store_f32(tm1O, tm1); v128_store_f32(tm2O, tm2);
+        v128_store_f32(batch.rAx[p], rAx); v128_store_f32(batch.rAy[p], rAy); v128_store_f32(batch.rAz[p], rAz);
+        v128_store_f32(batch.rBx[p], rBx); v128_store_f32(batch.rBy[p], rBy); v128_store_f32(batch.rBz[p], rBz);
+        v128_store_f32(batch.nm[p], nm); v128_store_f32(batch.tm1[p], tm1); v128_store_f32(batch.tm2[p], tm2);
+
+        alignas(16) float vnO[4], forceVnO[4];
         v128_store_f32(vnO, vnV);
         v128_store_f32(forceVnO, forceVnV);
 
         alignas(16) float wsNA[4] = {}, wsT1A[4] = {}, wsT2A[4] = {};
         for (int k = 0; k < 4; ++k) {
-            ContactConstraint* c = batch[k];
-            if (!c || p >= c->pointCount) continue;
+            ContactConstraint* c = batch.ptrs[k];
+            if (!c || p >= c->pointCount) {
+                batch.active[p][k] = 0.0f;
+                batch.bias[p][k] = 0.0f;
+                batch.depth[p][k] = -1.0f;
+                batch.normalImpulse[p][k] = 0.0f;
+                batch.tangentImpulse1[p][k] = 0.0f;
+                batch.tangentImpulse2[p][k] = 0.0f;
+                continue;
+            }
             ContactPoint& cp = c->points[p];
-            cp.rA = {rAxO[k], rAyO[k], rAzO[k]};
-            cp.rB = {rBxO[k], rByO[k], rBzO[k]};
-            cp.normalMass = nmO[k];
-            cp.tangentMass1 = tm1O[k];
-            cp.tangentMass2 = tm2O[k];
+            cp.rA = {batch.rAx[p][k], batch.rAy[p][k], batch.rAz[p][k]};
+            cp.rB = {batch.rBx[p][k], batch.rBy[p][k], batch.rBz[p][k]};
+            cp.normalMass = batch.nm[p][k];
+            cp.tangentMass1 = batch.tm1[p][k];
+            cp.tangentMass2 = batch.tm2[p][k];
             cp.krbPositionScale = 1.0f;
 
             float vn = vnO[k];
@@ -643,7 +665,7 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
                 cp.tangentImpulse1 = 0.0f;
                 cp.tangentImpulse2 = 0.0f;
             }
-            if (sAs[k] && sBs[k] && cp.depth >= 0.0f && !shouldBounce) {
+            if (batch.sA[k] && batch.sB[k] && cp.depth >= 0.0f && !shouldBounce) {
                 wsNA[k] = cp.normalImpulse;
                 wsT1A[k] = cp.tangentImpulse1;
                 wsT2A[k] = cp.tangentImpulse2;
@@ -652,6 +674,13 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
                 cp.tangentImpulse1 = 0.0f;
                 cp.tangentImpulse2 = 0.0f;
             }
+
+            batch.active[p][k] = (batch.sA[k] && batch.sB[k]) ? 1.0f : 0.0f;
+            batch.bias[p][k] = cp.bias;
+            batch.depth[p][k] = cp.depth;
+            batch.normalImpulse[p][k] = cp.normalImpulse;
+            batch.tangentImpulse1[p][k] = cp.tangentImpulse1;
+            batch.tangentImpulse2[p][k] = cp.tangentImpulse2;
         }
 
         // Vectorized warm-start impulse application
@@ -693,16 +722,22 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
     v128_store_f32(outWBx, curWBx); v128_store_f32(outWBy, curWBy); v128_store_f32(outWBz, curWBz);
 
     for (int k = 0; k < 4; ++k) {
-        if (!batch[k]) continue;
-        if (sAs[k] && sAs[k]->im > 0.0f) {
-            sAs[k]->v = {outVAx[k], outVAy[k], outVAz[k]};
-            sAs[k]->w = {outWAx[k], outWAy[k], outWAz[k]};
+        if (!batch.ptrs[k]) continue;
+        if (batch.sA[k] && batch.sA[k]->im > 0.0f) {
+            batch.sA[k]->v = {outVAx[k], outVAy[k], outVAz[k]};
+            batch.sA[k]->w = {outWAx[k], outWAy[k], outWAz[k]};
         }
-        if (sBs[k] && sBs[k]->im > 0.0f) {
-            sBs[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
-            sBs[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
+        if (batch.sB[k] && batch.sB[k]->im > 0.0f) {
+            batch.sB[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
+            batch.sB[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
         }
     }
+}
+
+void ContactConstraint::preSolveSIMD(ContactConstraint** batchPtrs, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb) {
+    ContactSimdBatch batch;
+    for (int k = 0; k < 4; ++k) batch.ptrs[k] = batchPtrs ? batchPtrs[k] : nullptr;
+    preSolveBatchSIMD(batch, dt, enableRestitution, enablePenetration, enableFriction, enableKrb);
 }
 
 void ContactConstraint::solveFastSIMD(ContactConstraint** batch) {
@@ -967,6 +1002,200 @@ void ContactConstraint::solveFastSIMD(ContactConstraint** batch) {
         if (sBs[k] && sBs[k]->im > 0.0f) {
             sBs[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
             sBs[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
+        }
+    }
+}
+
+void ContactConstraint::solveFastBatchSIMD(ContactSimdBatch& batch, bool writeBackImpulses) {
+    // 4-wide Highway SIMD PGS normal + 2-axis coupled friction cone solve on pre-packed ContactSimdBatch.
+    // Zero per-iteration gather of static contact/body constants!
+    const int maxPts = batch.maxPts;
+    if (maxPts == 0) return;
+
+    alignas(16) float vAxA[4] = {}, vAyA[4] = {}, vAzA[4] = {};
+    alignas(16) float wAxA[4] = {}, wAyA[4] = {}, wAzA[4] = {};
+    alignas(16) float vBxA[4] = {}, vByA[4] = {}, vBzA[4] = {};
+    alignas(16) float wBxA[4] = {}, wByA[4] = {}, wBzA[4] = {};
+
+    for (int k = 0; k < 4; ++k) {
+        if (batch.sA[k]) {
+            vAxA[k] = batch.sA[k]->v.x; vAyA[k] = batch.sA[k]->v.y; vAzA[k] = batch.sA[k]->v.z;
+            wAxA[k] = batch.sA[k]->w.x; wAyA[k] = batch.sA[k]->w.y; wAzA[k] = batch.sA[k]->w.z;
+        }
+        if (batch.sB[k]) {
+            vBxA[k] = batch.sB[k]->v.x; vByA[k] = batch.sB[k]->v.y; vBzA[k] = batch.sB[k]->v.z;
+            wBxA[k] = batch.sB[k]->w.x; wByA[k] = batch.sB[k]->w.y; wBzA[k] = batch.sB[k]->w.z;
+        }
+    }
+
+    V128 nx = v128_load_f32(batch.nx), ny = v128_load_f32(batch.ny), nz = v128_load_f32(batch.nz);
+    V128 t1x = v128_load_f32(batch.t1x), t1y = v128_load_f32(batch.t1y), t1z = v128_load_f32(batch.t1z);
+    V128 t2x = v128_load_f32(batch.t2x), t2y = v128_load_f32(batch.t2y), t2z = v128_load_f32(batch.t2z);
+    V128 imA = v128_load_f32(batch.imA), imB = v128_load_f32(batch.imB);
+    V128 iAxx = v128_load_f32(batch.iAxx), iAyy = v128_load_f32(batch.iAyy), iAzz = v128_load_f32(batch.iAzz);
+    V128 iAxy = v128_load_f32(batch.iAxy), iAxz = v128_load_f32(batch.iAxz), iAyz = v128_load_f32(batch.iAyz);
+    V128 iBxx = v128_load_f32(batch.iBxx), iByy = v128_load_f32(batch.iByy), iBzz = v128_load_f32(batch.iBzz);
+    V128 iBxy = v128_load_f32(batch.iBxy), iBxz = v128_load_f32(batch.iBxz), iByz = v128_load_f32(batch.iByz);
+    V128 sFric = v128_load_f32(batch.sFric), kFric = v128_load_f32(batch.kFric);
+
+    V128 vAx = v128_load_f32(vAxA), vAy = v128_load_f32(vAyA), vAz = v128_load_f32(vAzA);
+    V128 wAx = v128_load_f32(wAxA), wAy = v128_load_f32(wAyA), wAz = v128_load_f32(wAzA);
+    V128 vBx = v128_load_f32(vBxA), vBy = v128_load_f32(vByA), vBz = v128_load_f32(vBzA);
+    V128 wBx = v128_load_f32(wBxA), wBy = v128_load_f32(wByA), wBz = v128_load_f32(wBzA);
+
+    const V128 vZero = v128_splat_f32(0.0f);
+    const V128 vEps = v128_splat_f32(1e-12f);
+
+    // Pass 1: Coupled 2-axis Coulomb friction cone across all manifold points
+    if (batch.enableFriction) {
+        for (int p = 0; p < maxPts; ++p) {
+            V128 active = v128_gt_f32(v128_load_f32(batch.active[p]), vZero);
+            V128 oldN = v128_load_f32(batch.normalImpulse[p]);
+            V128 depth = v128_load_f32(batch.depth[p]);
+            V128 fricMask = v128_and(active,
+                v128_and(v128_ge_f32(depth, vZero),
+                         v128_and(v128_gt_f32(sFric, vZero), v128_gt_f32(oldN, vZero))));
+            if (!v128_any_true(fricMask)) continue;
+
+            V128 rAx = v128_load_f32(batch.rAx[p]), rAy = v128_load_f32(batch.rAy[p]), rAz = v128_load_f32(batch.rAz[p]);
+            V128 rBx = v128_load_f32(batch.rBx[p]), rBy = v128_load_f32(batch.rBy[p]), rBz = v128_load_f32(batch.rBz[p]);
+            V128 tm1 = v128_load_f32(batch.tm1[p]), tm2 = v128_load_f32(batch.tm2[p]);
+            V128 oldT1 = v128_load_f32(batch.tangentImpulse1[p]);
+            V128 oldT2 = v128_load_f32(batch.tangentImpulse2[p]);
+
+            V128 dvx = v128_sub_f32(v128_add_f32(vBx, v128_cross3_x(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                    v128_add_f32(vAx, v128_cross3_x(wAx, wAy, wAz, rAx, rAy, rAz)));
+            V128 dvy = v128_sub_f32(v128_add_f32(vBy, v128_cross3_y(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                    v128_add_f32(vAy, v128_cross3_y(wAx, wAy, wAz, rAx, rAy, rAz)));
+            V128 dvz = v128_sub_f32(v128_add_f32(vBz, v128_cross3_z(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                    v128_add_f32(vAz, v128_cross3_z(wAx, wAy, wAz, rAx, rAy, rAz)));
+
+            V128 vt1 = v128_dot3_f32(dvx, dvy, dvz, t1x, t1y, t1z);
+            V128 vt2 = v128_dot3_f32(dvx, dvy, dvz, t2x, t2y, t2z);
+            V128 candT1 = v128_sub_f32(oldT1, v128_mul_f32(vt1, tm1));
+            V128 candT2 = v128_sub_f32(oldT2, v128_mul_f32(vt2, tm2));
+
+            V128 maxS = v128_mul_f32(sFric, oldN);
+            V128 magSq = v128_add_f32(v128_mul_f32(candT1, candT1), v128_mul_f32(candT2, candT2));
+            V128 over = v128_gt_f32(magSq, v128_mul_f32(maxS, maxS));
+            V128 scale = v128_div_f32(v128_mul_f32(kFric, oldN), v128_sqrt_f32(v128_max_f32(magSq, vEps)));
+
+            V128 clampedT1 = v128_select(over, v128_mul_f32(candT1, scale), candT1);
+            V128 clampedT2 = v128_select(over, v128_mul_f32(candT2, scale), candT2);
+            V128 newT1 = v128_select(fricMask, clampedT1, oldT1);
+            V128 newT2 = v128_select(fricMask, clampedT2, oldT2);
+
+            V128 applyT1 = v128_sub_f32(newT1, oldT1);
+            V128 applyT2 = v128_sub_f32(newT2, oldT2);
+            V128 Ptx = v128_add_f32(v128_mul_f32(t1x, applyT1), v128_mul_f32(t2x, applyT2));
+            V128 Pty = v128_add_f32(v128_mul_f32(t1y, applyT1), v128_mul_f32(t2y, applyT2));
+            V128 Ptz = v128_add_f32(v128_mul_f32(t1z, applyT1), v128_mul_f32(t2z, applyT2));
+
+            vAx = v128_sub_f32(vAx, v128_mul_f32(Ptx, imA));
+            vAy = v128_sub_f32(vAy, v128_mul_f32(Pty, imA));
+            vAz = v128_sub_f32(vAz, v128_mul_f32(Ptz, imA));
+            V128 dwAx, dwAy, dwAz;
+            simdSymMat3Mul(iAxx, iAyy, iAzz, iAxy, iAxz, iAyz,
+                           v128_cross3_x(rAx, rAy, rAz, Ptx, Pty, Ptz),
+                           v128_cross3_y(rAx, rAy, rAz, Ptx, Pty, Ptz),
+                           v128_cross3_z(rAx, rAy, rAz, Ptx, Pty, Ptz),
+                           dwAx, dwAy, dwAz);
+            wAx = v128_sub_f32(wAx, dwAx);
+            wAy = v128_sub_f32(wAy, dwAy);
+            wAz = v128_sub_f32(wAz, dwAz);
+
+            vBx = v128_add_f32(vBx, v128_mul_f32(Ptx, imB));
+            vBy = v128_add_f32(vBy, v128_mul_f32(Pty, imB));
+            vBz = v128_add_f32(vBz, v128_mul_f32(Ptz, imB));
+            V128 dwBx, dwBy, dwBz;
+            simdSymMat3Mul(iBxx, iByy, iBzz, iBxy, iBxz, iByz,
+                           v128_cross3_x(rBx, rBy, rBz, Ptx, Pty, Ptz),
+                           v128_cross3_y(rBx, rBy, rBz, Ptx, Pty, Ptz),
+                           v128_cross3_z(rBx, rBy, rBz, Ptx, Pty, Ptz),
+                           dwBx, dwBy, dwBz);
+            wBx = v128_add_f32(wBx, dwBx);
+            wBy = v128_add_f32(wBy, dwBy);
+            wBz = v128_add_f32(wBz, dwBz);
+
+            v128_store_f32(batch.tangentImpulse1[p], newT1);
+            v128_store_f32(batch.tangentImpulse2[p], newT2);
+        }
+    }
+
+    // Pass 2: Normal impulses across all manifold points
+    for (int p = 0; p < maxPts; ++p) {
+        V128 active = v128_gt_f32(v128_load_f32(batch.active[p]), vZero);
+        V128 rAx = v128_load_f32(batch.rAx[p]), rAy = v128_load_f32(batch.rAy[p]), rAz = v128_load_f32(batch.rAz[p]);
+        V128 rBx = v128_load_f32(batch.rBx[p]), rBy = v128_load_f32(batch.rBy[p]), rBz = v128_load_f32(batch.rBz[p]);
+        V128 nm = v128_load_f32(batch.nm[p]);
+        V128 bias = v128_load_f32(batch.bias[p]);
+        V128 oldN = v128_load_f32(batch.normalImpulse[p]);
+
+        V128 dvx = v128_sub_f32(v128_add_f32(vBx, v128_cross3_x(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAx, v128_cross3_x(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 dvy = v128_sub_f32(v128_add_f32(vBy, v128_cross3_y(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAy, v128_cross3_y(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 dvz = v128_sub_f32(v128_add_f32(vBz, v128_cross3_z(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAz, v128_cross3_z(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 vn = v128_dot3_f32(dvx, dvy, dvz, nx, ny, nz);
+        V128 dLambda = v128_mul_f32(v128_neg_f32(v128_add_f32(vn, bias)), nm);
+        V128 newN = v128_max_f32(vZero, v128_add_f32(oldN, dLambda));
+        V128 applyN = v128_select(active, v128_sub_f32(newN, oldN), vZero);
+
+        V128 Pnx = v128_mul_f32(nx, applyN), Pny = v128_mul_f32(ny, applyN), Pnz = v128_mul_f32(nz, applyN);
+        vAx = v128_sub_f32(vAx, v128_mul_f32(Pnx, imA));
+        vAy = v128_sub_f32(vAy, v128_mul_f32(Pny, imA));
+        vAz = v128_sub_f32(vAz, v128_mul_f32(Pnz, imA));
+        V128 dwAx, dwAy, dwAz;
+        simdSymMat3Mul(iAxx, iAyy, iAzz, iAxy, iAxz, iAyz,
+                       v128_cross3_x(rAx, rAy, rAz, Pnx, Pny, Pnz),
+                       v128_cross3_y(rAx, rAy, rAz, Pnx, Pny, Pnz),
+                       v128_cross3_z(rAx, rAy, rAz, Pnx, Pny, Pnz),
+                       dwAx, dwAy, dwAz);
+        wAx = v128_sub_f32(wAx, dwAx);
+        wAy = v128_sub_f32(wAy, dwAy);
+        wAz = v128_sub_f32(wAz, dwAz);
+
+        vBx = v128_add_f32(vBx, v128_mul_f32(Pnx, imB));
+        vBy = v128_add_f32(vBy, v128_mul_f32(Pny, imB));
+        vBz = v128_add_f32(vBz, v128_mul_f32(Pnz, imB));
+        V128 dwBx, dwBy, dwBz;
+        simdSymMat3Mul(iBxx, iByy, iBzz, iBxy, iBxz, iByz,
+                       v128_cross3_x(rBx, rBy, rBz, Pnx, Pny, Pnz),
+                       v128_cross3_y(rBx, rBy, rBz, Pnx, Pny, Pnz),
+                       v128_cross3_z(rBx, rBy, rBz, Pnx, Pny, Pnz),
+                       dwBx, dwBy, dwBz);
+        wBx = v128_add_f32(wBx, dwBx);
+        wBy = v128_add_f32(wBy, dwBy);
+        wBz = v128_add_f32(wBz, dwBz);
+
+        v128_store_f32(batch.normalImpulse[p], newN);
+    }
+
+    alignas(16) float outVAx[4], outVAy[4], outVAz[4], outWAx[4], outWAy[4], outWAz[4];
+    alignas(16) float outVBx[4], outVBy[4], outVBz[4], outWBx[4], outWBy[4], outWBz[4];
+    v128_store_f32(outVAx, vAx); v128_store_f32(outVAy, vAy); v128_store_f32(outVAz, vAz);
+    v128_store_f32(outWAx, wAx); v128_store_f32(outWAy, wAy); v128_store_f32(outWAz, wAz);
+    v128_store_f32(outVBx, vBx); v128_store_f32(outVBy, vBy); v128_store_f32(outVBz, vBz);
+    v128_store_f32(outWBx, wBx); v128_store_f32(outWBy, wBy); v128_store_f32(outWBz, wBz);
+
+    for (int k = 0; k < 4; ++k) {
+        if (!batch.ptrs[k]) continue;
+        if (batch.sA[k] && batch.sA[k]->im > 0.0f) {
+            batch.sA[k]->v = {outVAx[k], outVAy[k], outVAz[k]};
+            batch.sA[k]->w = {outWAx[k], outWAy[k], outWAz[k]};
+        }
+        if (batch.sB[k] && batch.sB[k]->im > 0.0f) {
+            batch.sB[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
+            batch.sB[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
+        }
+        if (writeBackImpulses) {
+            ContactConstraint* c = batch.ptrs[k];
+            for (int p = 0; p < c->pointCount; ++p) {
+                c->points[p].normalImpulse = batch.normalImpulse[p][k];
+                c->points[p].tangentImpulse1 = batch.tangentImpulse1[p][k];
+                c->points[p].tangentImpulse2 = batch.tangentImpulse2[p][k];
+            }
         }
     }
 }

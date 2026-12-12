@@ -57,6 +57,50 @@ struct RawContactPoint {
     uint32_t id;
 };
 
+template<typename T, int N>
+struct SmallBuffer {
+    T inlineData[N];
+    int count = 0;
+    std::vector<T> heapData;
+    bool usingHeap = false;
+
+    void clear() {
+        count = 0;
+        if (usingHeap) {
+            heapData.clear();
+            usingHeap = false;
+        }
+    }
+    int size() const { return usingHeap ? static_cast<int>(heapData.size()) : count; }
+    bool empty() const { return size() == 0; }
+    T* data() { return usingHeap ? heapData.data() : inlineData; }
+    const T* data() const { return usingHeap ? heapData.data() : inlineData; }
+    T& operator[](int i) { return usingHeap ? heapData[i] : inlineData[i]; }
+    const T& operator[](int i) const { return usingHeap ? heapData[i] : inlineData[i]; }
+    T& back() { return (*this)[size() - 1]; }
+    const T& back() const { return (*this)[size() - 1]; }
+    void pop_back() {
+        if (usingHeap) heapData.pop_back();
+        else --count;
+    }
+    void push_back(const T& val) {
+        if (!usingHeap) {
+            if (count < N) {
+                inlineData[count++] = val;
+                return;
+            }
+            heapData.reserve(N * 2);
+            heapData.insert(heapData.end(), inlineData, inlineData + count);
+            usingHeap = true;
+        }
+        heapData.push_back(val);
+    }
+    T* begin() { return data(); }
+    T* end() { return data() + size(); }
+    const T* begin() const { return data(); }
+    const T* end() const { return data() + size(); }
+};
+
 struct ManifoldResult {
     Vec3 normal; // Unit normal from A to B
     RawContactPoint points[4];
@@ -83,25 +127,25 @@ void addManifoldPoint(ManifoldResult& m, const Vec3& pt, float depth, uint32_t i
     }
 }
 
-// Reduce arbitrary polygon clip points (up to 16) to at most 4 points maximizing support area.
-void reduceManifoldPoints(const std::vector<RawContactPoint>& candidates, const Vec3& normal, ManifoldResult& out) {
+// Reduce arbitrary polygon clip points to at most 4 points maximizing support area.
+void reduceManifoldPoints(const RawContactPoint* candidates, int candCount, const Vec3& normal, ManifoldResult& out) {
     out.count = 0;
-    if (candidates.empty()) return;
-    if (candidates.size() <= 4) {
-        for (const auto& c : candidates) out.points[out.count++] = c;
+    if (candCount <= 0) return;
+    if (candCount <= 4) {
+        for (int i = 0; i < candCount; ++i) out.points[out.count++] = candidates[i];
         return;
     }
 
     // 1. Deepest point
     int idx0 = 0;
-    for (int i = 1; i < static_cast<int>(candidates.size()); ++i) {
+    for (int i = 1; i < candCount; ++i) {
         if (candidates[i].depth > candidates[idx0].depth) idx0 = i;
     }
 
     // 2. Farthest from idx0
     int idx1 = idx0;
     float maxDistSq = -1.0f;
-    for (int i = 0; i < static_cast<int>(candidates.size()); ++i) {
+    for (int i = 0; i < candCount; ++i) {
         float d2 = (candidates[i].point - candidates[idx0].point).magnitudeSquared();
         if (d2 > maxDistSq) { maxDistSq = d2; idx1 = i; }
     }
@@ -110,7 +154,7 @@ void reduceManifoldPoints(const std::vector<RawContactPoint>& candidates, const 
     int idx2 = idx0;
     float maxArea = -1.0f;
     Vec3 e01 = candidates[idx1].point - candidates[idx0].point;
-    for (int i = 0; i < static_cast<int>(candidates.size()); ++i) {
+    for (int i = 0; i < candCount; ++i) {
         if (i == idx0 || i == idx1) continue;
         Vec3 c = e01.cross(candidates[i].point - candidates[idx0].point);
         float a = std::fabs(c.dot(normal));
@@ -120,7 +164,7 @@ void reduceManifoldPoints(const std::vector<RawContactPoint>& candidates, const 
     // 4. Largest area expanding triangle (idx0, idx1, idx2)
     int idx3 = idx0;
     float maxQuad = -1.0f;
-    for (int i = 0; i < static_cast<int>(candidates.size()); ++i) {
+    for (int i = 0; i < candCount; ++i) {
         if (i == idx0 || i == idx1 || i == idx2) continue;
         const Vec3& p = candidates[i].point;
         float a0 = std::fabs((candidates[idx1].point - candidates[idx0].point).cross(p - candidates[idx0].point).dot(normal));
@@ -268,8 +312,8 @@ ManifoldResult collideBoxPlane(const Fixture* fBox, const FixtureTransform& tfBo
     float projectedRadius = std::fabs(ax.dot(planeN)) + std::fabs(ay.dot(planeN)) + std::fabs(az.dot(planeN));
     if (centerDist - projectedRadius > margin) return res;
 
-    std::vector<RawContactPoint> candidates;
-    candidates.reserve(8);
+    RawContactPoint candidates[8];
+    int candCount = 0;
     for (int i = 0; i < 8; ++i) {
         float sx = (i & 1) ? 1.0f : -1.0f;
         float sy = (i & 2) ? 1.0f : -1.0f;
@@ -279,14 +323,14 @@ ManifoldResult collideBoxPlane(const Fixture* fBox, const FixtureTransform& tfBo
         float depth = -dist;
         if (depth >= -margin) {
             Vec3 contactPt = v + planeN * (0.5f * depth);
-            candidates.push_back({contactPt, depth, static_cast<uint32_t>(100 + i)});
+            candidates[candCount++] = {contactPt, depth, static_cast<uint32_t>(100 + i)};
         }
     }
 
-    if (candidates.empty()) return res;
+    if (candCount == 0) return res;
     res.hit = true;
     res.normal = -planeN; // A (Box) -> B (Plane)
-    reduceManifoldPoints(candidates, res.normal, res);
+    reduceManifoldPoints(candidates, candCount, res.normal, res);
     return res;
 }
 
@@ -296,17 +340,19 @@ struct ClipVertex {
     uint32_t id; // Low byte: incoming edge/vertex tag, next byte: outgoing edge tag
 };
 
-std::vector<ClipVertex> clipPolygonAgainstPlane(const std::vector<ClipVertex>& poly,
-                                                const Vec3& planeNormal,
-                                                float planeOffset,
-                                                uint32_t planeEdgeTag) {
-    std::vector<ClipVertex> out;
-    if (poly.empty()) return out;
-    out.reserve(poly.size() + 1);
+using ClipPoly = SmallBuffer<ClipVertex, 32>;
+
+void clipPolygonAgainstPlane(const ClipPoly& poly,
+                             const Vec3& planeNormal,
+                             float planeOffset,
+                             uint32_t planeEdgeTag,
+                             ClipPoly& out) {
+    out.clear();
+    const int n = poly.size();
+    if (n == 0) return;
 
     const uint32_t tag = planeEdgeTag & 0xFFu;
-    const size_t n = poly.size();
-    for (size_t i = 0; i < n; ++i) {
+    for (int i = 0; i < n; ++i) {
         const ClipVertex& a = poly[i];
         const ClipVertex& b = poly[(i + 1) % n];
         float da = planeNormal.dot(a.pos) - planeOffset;
@@ -330,11 +376,10 @@ std::vector<ClipVertex> clipPolygonAgainstPlane(const std::vector<ClipVertex>& p
             out.push_back(b);
         }
     }
-    return out;
 }
 
 void buildIncidentFace(const FixtureTransform& tf, const Vec3& h, const Vec3& refNormal,
-                       std::vector<ClipVertex>& outVerts, uint32_t& outFaceIdx) {
+                       ClipPoly& outVerts, uint32_t& outFaceIdx) {
     Vec3 axes[3] = {matCol(tf.R, 0), matCol(tf.R, 1), matCol(tf.R, 2)};
     int bestAxis = 0;
     float minDot = std::numeric_limits<float>::infinity();
@@ -357,11 +402,11 @@ void buildIncidentFace(const FixtureTransform& tf, const Vec3& h, const Vec3& re
 
     // Incident edges 1..4 connect v0->v1 (1), v1->v2 (2), v2->v3 (3), v3->v0 (4);
     // vertex id packs (outEdge << 8) | inEdge (non-zero bytes).
-    outVerts.resize(4);
-    outVerts[0] = {faceCenter - u - v, (1u << 8) | 4u};
-    outVerts[1] = {faceCenter + u - v, (2u << 8) | 1u};
-    outVerts[2] = {faceCenter + u + v, (3u << 8) | 2u};
-    outVerts[3] = {faceCenter - u + v, (4u << 8) | 3u};
+    outVerts.clear();
+    outVerts.push_back({faceCenter - u - v, (1u << 8) | 4u});
+    outVerts.push_back({faceCenter + u - v, (2u << 8) | 1u});
+    outVerts.push_back({faceCenter + u + v, (3u << 8) | 2u});
+    outVerts.push_back({faceCenter - u + v, (4u << 8) | 3u});
 }
 
 Vec3 closestPointsOnSegments(const Vec3& p1, const Vec3& d1, float halfLen1,
@@ -496,9 +541,9 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
     // Outward normal of reference face
     const Vec3 refNormal = refIsA ? bestAxis : -bestAxis;
 
-    std::vector<ClipVertex> poly;
+    ClipPoly polyA, polyB;
     uint32_t incFaceIdx = 0;
-    buildIncidentFace(tfInc, hInc, refNormal, poly, incFaceIdx);
+    buildIncidentFace(tfInc, hInc, refNormal, polyA, incFaceIdx);
 
     Vec3 refAxes[3] = {matCol(tfRef.R, 0), matCol(tfRef.R, 1), matCol(tfRef.R, 2)};
     int uAxis = (refAxisIdx + 1) % 3;
@@ -506,15 +551,14 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
     Vec3 refFaceCenter = tfRef.pos + refNormal * vecComp(hRef, refAxisIdx);
 
     // Clip incident quad against the 4 side planes of the reference face (tags 16..19 distinct from incident edges 1..4)
-    poly = clipPolygonAgainstPlane(poly,  refAxes[uAxis],  refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 16u);
-    poly = clipPolygonAgainstPlane(poly, -refAxes[uAxis], -refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 17u);
-    poly = clipPolygonAgainstPlane(poly,  refAxes[vAxis],  refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 18u);
-    poly = clipPolygonAgainstPlane(poly, -refAxes[vAxis], -refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 19u);
+    clipPolygonAgainstPlane(polyA,  refAxes[uAxis],  refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 16u, polyB);
+    clipPolygonAgainstPlane(polyB, -refAxes[uAxis], -refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 17u, polyA);
+    clipPolygonAgainstPlane(polyA,  refAxes[vAxis],  refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 18u, polyB);
+    clipPolygonAgainstPlane(polyB, -refAxes[vAxis], -refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 19u, polyA);
 
     float refPlaneOffset = refNormal.dot(refFaceCenter);
-    std::vector<RawContactPoint> candidates;
-    candidates.reserve(poly.size());
-    for (const auto& cv : poly) {
+    SmallBuffer<RawContactPoint, 16> candidates;
+    for (const auto& cv : polyA) {
         float dist = refNormal.dot(cv.pos) - refPlaneOffset;
         float depth = -dist;
         if (depth >= -margin) {
@@ -532,7 +576,7 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
         return res;
     }
 
-    reduceManifoldPoints(candidates, res.normal, res);
+    reduceManifoldPoints(candidates.data(), candidates.size(), res.normal, res);
     return res;
 }
 
@@ -625,7 +669,7 @@ ManifoldResult collideConvexHullPlane(const Fixture* fHull, const FixtureTransfo
     if (!entry || entry->kind != PooledShapeKind::CONVEX_HULL || entry->hull.vertices.empty()) return res;
 
     Vec3 planeN = getPlaneWorldNormal(fPlane, tfP);
-    std::vector<RawContactPoint> candidates;
+    SmallBuffer<RawContactPoint, 32> candidates;
     const auto& verts = entry->hull.vertices;
     for (size_t i = 0; i < verts.size(); ++i) {
         Vec3 wv = tfH.pos + tfH.rot.rotate(verts[i]);
@@ -637,7 +681,7 @@ ManifoldResult collideConvexHullPlane(const Fixture* fHull, const FixtureTransfo
     if (candidates.empty()) return res;
     res.hit = true;
     res.normal = -planeN;
-    reduceManifoldPoints(candidates, res.normal, res);
+    reduceManifoldPoints(candidates.data(), candidates.size(), res.normal, res);
     return res;
 }
 
@@ -1020,7 +1064,7 @@ bool runGjkDistance(const ConvexSupport& a, const ConvexSupport& b,
 }
 
 void buildSupportFace(const ConvexSupport& s, const Vec3& worldDir,
-                      std::vector<ClipVertex>& outPoly,
+                      ClipPoly& outPoly,
                       Vec3& outFaceNormal, uint32_t& outFaceId) {
     outPoly.clear();
     outFaceNormal = worldDir;
@@ -1094,7 +1138,6 @@ void buildSupportFace(const ConvexSupport& s, const Vec3& worldDir,
                 outFaceId = (sign > 0.0f) ? 10u : 11u;
                 constexpr int N = 8;
                 constexpr float TWO_PI = 6.28318530718f;
-                outPoly.reserve(N);
                 for (int k = 0; k < N; ++k) {
                     float a = (TWO_PI * static_cast<float>(k)) / static_cast<float>(N);
                     Vec3 lp = (sign > 0.0f)
@@ -1137,7 +1180,7 @@ void buildSupportFace(const ConvexSupport& s, const Vec3& worldDir,
             }
             float tol = std::max(1e-3f, 2e-3f * entry->hull.boundingRadius);
             struct FaceVert { Vec3 w; uint32_t idx; float u, v; };
-            std::vector<FaceVert> coplanar;
+            SmallBuffer<FaceVert, 32> coplanar;
             for (size_t i = 0; i < verts.size(); ++i) {
                 if (verts[i].dot(ld) >= maxDot - tol) {
                     coplanar.push_back({s.tf.pos + s.tf.rot.rotate(verts[i]), static_cast<uint32_t>(i), 0.0f, 0.0f});
@@ -1166,16 +1209,15 @@ void buildSupportFace(const ConvexSupport& s, const Vec3& worldDir,
                 auto cross2D = [](const FaceVert& o, const FaceVert& p, const FaceVert& q) {
                     return (p.u - o.u) * (q.v - o.v) - (p.v - o.v) * (q.u - o.u);
                 };
-                std::vector<FaceVert> hull2d;
-                hull2d.reserve(coplanar.size() * 2);
+                SmallBuffer<FaceVert, 64> hull2d;
                 for (const auto& pt : coplanar) {
                     while (hull2d.size() >= 2 && cross2D(hull2d[hull2d.size() - 2], hull2d.back(), pt) <= 1e-6f) {
                         hull2d.pop_back();
                     }
                     hull2d.push_back(pt);
                 }
-                size_t lowerSize = hull2d.size();
-                for (int i = static_cast<int>(coplanar.size()) - 2; i >= 0; --i) {
+                int lowerSize = hull2d.size();
+                for (int i = coplanar.size() - 2; i >= 0; --i) {
                     while (hull2d.size() > lowerSize && cross2D(hull2d[hull2d.size() - 2], hull2d.back(), coplanar[i]) <= 1e-6f) {
                         hull2d.pop_back();
                     }
@@ -1209,7 +1251,7 @@ void buildClippedManifold(const ConvexSupport& a, const ConvexSupport& b,
                           const Vec3& normalAB, float depth, const Vec3& fallbackPt,
                           float margin, uint32_t baseId, ManifoldResult& out) {
     out = ManifoldResult{};
-    std::vector<ClipVertex> polyA, polyB;
+    ClipPoly polyA, polyB;
     Vec3 faceNormalA = normalAB, faceNormalB = -normalAB;
     uint32_t faceIdA = 0u, faceIdB = 0u;
     buildSupportFace(a, normalAB, polyA, faceNormalA, faceIdA);
@@ -1224,17 +1266,20 @@ void buildClippedManifold(const ConvexSupport& a, const ConvexSupport& b,
             refIsA = (polyA.size() >= 3);
         }
 
-        const std::vector<ClipVertex>& refPoly = refIsA ? polyA : polyB;
+        const ClipPoly& refPoly = refIsA ? polyA : polyB;
         const Vec3& refNormal = refIsA ? faceNormalA : faceNormalB;
         const uint32_t refFaceId = refIsA ? faceIdA : faceIdB;
-        std::vector<ClipVertex> incPoly = refIsA ? polyB : polyA;
+        ClipPoly clipBuf[2];
+        int curBuf = 0;
+        const ClipPoly& srcInc = refIsA ? polyB : polyA;
+        for (int i = 0; i < srcInc.size(); ++i) clipBuf[0].push_back(srcInc[i]);
 
         // For speculative (separated) contacts, only clip when the reference face is closely aligned
         // with the separating normal so tilted faces cannot produce spurious positive depths.
         const bool isSpeculative = (depth < 0.0f);
         if (!isSpeculative || std::fabs(refNormal.dot(normalAB)) > 0.995f) {
-            const size_t refN = refPoly.size();
-            for (size_t i = 0; i < refN && !incPoly.empty(); ++i) {
+            const int refN = refPoly.size();
+            for (int i = 0; i < refN && !clipBuf[curBuf].empty(); ++i) {
                 const Vec3& e0 = refPoly[i].pos;
                 const Vec3& e1 = refPoly[(i + 1) % refN].pos;
                 Vec3 sideNormal = (e1 - e0).cross(refNormal);
@@ -1242,12 +1287,13 @@ void buildClippedManifold(const ConvexSupport& a, const ConvexSupport& b,
                 if (snLen < 1e-6f) continue;
                 sideNormal *= (1.0f / snLen);
                 float sideOffset = sideNormal.dot(e0);
-                incPoly = clipPolygonAgainstPlane(incPoly, sideNormal, sideOffset, static_cast<uint32_t>(i + 1));
+                clipPolygonAgainstPlane(clipBuf[curBuf], sideNormal, sideOffset, static_cast<uint32_t>(i + 1), clipBuf[1 - curBuf]);
+                curBuf = 1 - curBuf;
             }
 
+            const ClipPoly& incPoly = clipBuf[curBuf];
             float refOffset = refNormal.dot(refPoly[0].pos);
-            std::vector<RawContactPoint> candidates;
-            candidates.reserve(incPoly.size());
+            SmallBuffer<RawContactPoint, 32> candidates;
             const float minKeepDepth = isSpeculative ? -(margin + 1e-4f) : -1e-4f;
             for (const auto& cv : incPoly) {
                 float pen = refOffset - refNormal.dot(cv.pos);
@@ -1261,7 +1307,7 @@ void buildClippedManifold(const ConvexSupport& a, const ConvexSupport& b,
             if (!candidates.empty()) {
                 out.hit = true;
                 out.normal = normalAB;
-                reduceManifoldPoints(candidates, normalAB, out);
+                reduceManifoldPoints(candidates.data(), candidates.size(), normalAB, out);
                 clipped = (out.count > 0);
             }
         }
@@ -1357,12 +1403,22 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
     }
     if (simplex.count < 4) return false;
 
-    // EPA expanding polytope on M = A - B (minkowskiSupport(a, b, dir) = pA(dir) - pB(-dir))
-    std::vector<MinkowskiVertex> verts(simplex.v, simplex.v + 4);
+    // EPA expanding polytope on M = A - B (stack-allocated, zero heap allocations)
+    constexpr int MAX_EPA_VERTS = 64;
+    constexpr int MAX_EPA_FACES = 192;
+    constexpr int MAX_EPA_HORIZON = 128;
+
+    MinkowskiVertex verts[MAX_EPA_VERTS];
+    int vertCount = 4;
+    for (int i = 0; i < 4; ++i) verts[i] = simplex.v[i];
+
     struct EpaFace {
         int i0, i1, i2;
         Vec3 normal;
         float dist;
+    };
+    struct EpaEdge {
+        int u, v;
     };
     auto makeFace = [&](int i0, int i1, int i2, const Vec3& interiorPt, EpaFace& f) -> bool {
         Vec3 v0 = verts[i0].p;
@@ -1381,21 +1437,23 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
     };
 
     Vec3 centroid = (verts[0].p + verts[1].p + verts[2].p + verts[3].p) * 0.25f;
-    std::vector<EpaFace> faces;
-    faces.reserve(64);
+    EpaFace faceBuf[2][MAX_EPA_FACES];
+    int curBuf = 0;
+    int faceCount = 0;
     const int initIdx[4][3] = {{0, 1, 2}, {0, 3, 1}, {0, 2, 3}, {1, 3, 2}};
     for (int f = 0; f < 4; ++f) {
         EpaFace ef;
         if (makeFace(initIdx[f][0], initIdx[f][1], initIdx[f][2], centroid, ef)) {
-            faces.push_back(ef);
+            faceBuf[curBuf][faceCount++] = ef;
         }
     }
-    if (faces.empty()) return false;
+    if (faceCount == 0) return false;
 
     auto findClosestFace = [&]() -> int {
+        const EpaFace* faces = faceBuf[curBuf];
         int best = 0;
         float minDist = faces[0].dist;
-        for (int i = 1; i < static_cast<int>(faces.size()); ++i) {
+        for (int i = 1; i < faceCount; ++i) {
             if (faces[i].dist < minDist) {
                 minDist = faces[i].dist;
                 best = i;
@@ -1404,56 +1462,76 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
         return best;
     };
 
+    EpaEdge horizon[MAX_EPA_HORIZON];
+
     for (int iter = 0; iter < 32; ++iter) {
+        const EpaFace* faces = faceBuf[curBuf];
         int bestFace = findClosestFace();
         float minDist = faces[bestFace].dist;
 
         Vec3 searchDir = faces[bestFace].normal;
         MinkowskiVertex sup = minkowskiSupport(a, b, searchDir);
         float supDist = sup.p.dot(searchDir);
-        if (supDist - minDist < 1e-4f || verts.size() >= 64) {
+        if (supDist - minDist < 1e-4f || vertCount >= MAX_EPA_VERTS) {
             break;
         }
 
-        // Remove faces visible from sup and collect horizon edges
-        std::vector<std::pair<int, int>> horizon;
-        std::vector<EpaFace> remaining;
-        remaining.reserve(faces.size());
+        // Remove faces visible from sup and collect horizon edges on stack
+        int horizonCount = 0;
+        int remainingCount = 0;
+        EpaFace* remaining = faceBuf[1 - curBuf];
+        bool overflow = false;
+
         auto addEdge = [&](int u, int v) {
-            for (auto it = horizon.begin(); it != horizon.end(); ++it) {
-                if (it->first == v && it->second == u) {
-                    horizon.erase(it);
+            for (int i = 0; i < horizonCount; ++i) {
+                if (horizon[i].u == v && horizon[i].v == u) {
+                    horizon[i] = horizon[--horizonCount];
                     return;
                 }
             }
-            horizon.emplace_back(u, v);
+            if (horizonCount < MAX_EPA_HORIZON) {
+                horizon[horizonCount++] = {u, v};
+            } else {
+                overflow = true;
+            }
         };
 
-        for (const auto& f : faces) {
+        for (int i = 0; i < faceCount; ++i) {
+            const EpaFace& f = faces[i];
             if (f.normal.dot(sup.p - verts[f.i0].p) > 1e-6f) {
                 addEdge(f.i0, f.i1);
                 addEdge(f.i1, f.i2);
                 addEdge(f.i2, f.i0);
             } else {
-                remaining.push_back(f);
+                if (remainingCount < MAX_EPA_FACES) {
+                    remaining[remainingCount++] = f;
+                } else {
+                    overflow = true;
+                }
             }
         }
-        if (horizon.empty()) break;
+        if (horizonCount == 0 || overflow) break;
 
-        int newIdx = static_cast<int>(verts.size());
-        verts.push_back(sup);
-        for (const auto& e : horizon) {
+        int newIdx = vertCount++;
+        verts[newIdx] = sup;
+        for (int i = 0; i < horizonCount; ++i) {
             EpaFace nf;
-            if (makeFace(e.first, e.second, newIdx, centroid, nf)) {
-                remaining.push_back(nf);
+            if (makeFace(horizon[i].u, horizon[i].v, newIdx, centroid, nf)) {
+                if (remainingCount < MAX_EPA_FACES) {
+                    remaining[remainingCount++] = nf;
+                } else {
+                    overflow = true;
+                    break;
+                }
             }
         }
-        if (remaining.empty()) break;
-        faces = std::move(remaining);
+        if (remainingCount == 0 || overflow) break;
+        curBuf = 1 - curBuf;
+        faceCount = remainingCount;
     }
 
     const int finalBest = findClosestFace();
-    const EpaFace& bf = faces[finalBest];
+    const EpaFace& bf = faceBuf[curBuf][finalBest];
     float depth = bf.dist;
     if (depth < -1e-5f) return false;
     if (depth < 0.0f) depth = 0.0f;
@@ -1781,10 +1859,12 @@ bool isConvexShape(ObjectShape s) {
            s == ObjectShape::CONVEX_HULL;
 }
 
+using ManifoldList = SmallBuffer<ManifoldResult, 4>;
+
 void collideConvexWithTriangles(const Fixture* fConvex, const FixtureTransform& tfC,
                                 const Fixture* fStatic, const FixtureTransform& tfS,
                                 bool isHeightfield, float margin,
-                                std::vector<ManifoldResult>& outManifolds) {
+                                ManifoldList& outManifolds) {
     const auto* entry = fStatic->world.shapePool.get(fStatic->shapeHandle);
     if (!entry) return;
 
@@ -1925,7 +2005,7 @@ void collideConvexWithTriangles(const Fixture* fConvex, const FixtureTransform& 
         ManifoldResult m;
         m.hit = true;
         m.normal = cl.normal;
-        reduceManifoldPoints(cl.points, m.normal, m);
+        reduceManifoldPoints(cl.points.data(), static_cast<int>(cl.points.size()), m.normal, m);
         if (m.count > 0) {
             outManifolds.push_back(m);
         }
@@ -1958,7 +2038,7 @@ bool CollisionSolver::solvePair(Fixture* fA, Fixture* fB, float dt, std::vector<
     ObjectShape sA = fA->shape;
     ObjectShape sB = fB->shape;
 
-    std::vector<ManifoldResult> manifolds;
+    ManifoldList manifolds;
     auto pushSingle = [&](const ManifoldResult& m) {
         if (m.hit && m.count > 0) manifolds.push_back(m);
     };

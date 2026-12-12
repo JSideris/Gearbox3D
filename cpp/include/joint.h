@@ -4,6 +4,26 @@
 #include "quat.h"
 
 class Body;
+struct SolverData;
+class SpringJoint;
+
+struct alignas(16) SpringSimdBatch {
+    alignas(16) float rAx[4] = {}, rAy[4] = {}, rAz[4] = {};
+    alignas(16) float rBx[4] = {}, rBy[4] = {}, rBz[4] = {};
+    alignas(16) float ax[4] = {}, ay[4] = {}, az[4] = {};
+    alignas(16) float imA[4] = {}, imB[4] = {};
+    alignas(16) float iAxx[4] = {}, iAyy[4] = {}, iAzz[4] = {}, iAxy[4] = {}, iAxz[4] = {}, iAyz[4] = {};
+    alignas(16) float iBxx[4] = {}, iByy[4] = {}, iBzz[4] = {}, iBxy[4] = {}, iBxz[4] = {}, iByz[4] = {};
+    alignas(16) float effectiveMass[4] = {};
+    alignas(16) float gamma[4] = {};
+    alignas(16) float bias[4] = {};
+    alignas(16) float accumulatedImpulse[4] = {};
+
+    SpringJoint* ptrs[4] = {nullptr, nullptr, nullptr, nullptr};
+    SolverData* sA[4] = {nullptr, nullptr, nullptr, nullptr};
+    SolverData* sB[4] = {nullptr, nullptr, nullptr, nullptr};
+    int count = 0;
+};
 
 enum class JointType {
     UNKNOWN = 0,
@@ -94,13 +114,16 @@ public:
     Vec3 worldAxisA{0, 1, 0}, worldAxisB{0, 1, 0};
     Vec3 perp1{1, 0, 0}, perp2{0, 0, 1};
     float kLinearInv[9] = {};
-    float angMass1 = 0.0f, angMass2 = 0.0f, axisAngMass = 0.0f;
+    float angMassInv[3] = {0.0f, 0.0f, 0.0f}; // Coupled 2x2 symmetric inverse effective mass [M00, M01, M11]
+    float axisAngMass = 0.0f;
     Vec3 linearImpulse{};
     float angImpulse1 = 0.0f, angImpulse2 = 0.0f;
     float motorImpulse = 0.0f;
     float limitImpulse = 0.0f;
     int limitState = 0; // 0 = inactive, -1 = at lower, +1 = at upper
     float currentDt = 1.0f / 60.0f;
+    float prevRawAngle = 0.0f;
+    float unwrappedAngle = 0.0f;
 
     HingeJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB, Vec3 axisA, Vec3 axisB);
     JointType getType() const override { return JointType::HINGE; }
@@ -121,6 +144,7 @@ public:
         angImpulse1 = angImpulse2 = motorImpulse = limitImpulse = 0.0f;
     }
 
+    float computeRawAngle() const;
     float getJointAngle() const override;
     void setLimits(float lower, float upper, bool enabled = true) override {
         lowerAngle = lower; upperAngle = upper; enableLimit = enabled;
@@ -205,6 +229,11 @@ public:
     void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
     Vec3 getLocalAnchorB() const override { return localAnchorB; }
     void clearAccumulatedImpulse() override { accumulatedImpulse = 0.0f; }
+
+    static void preSolveSIMD(SpringJoint** batch, float dt);
+    static void solveFastSIMD(SpringJoint** batch);
+    static void preSolveBatchSIMD(SpringSimdBatch& batch, float dt);
+    static void solveFastBatchSIMD(SpringSimdBatch& batch, bool writeBackImpulses = true);
 };
 
 class SliderJoint : public Joint {

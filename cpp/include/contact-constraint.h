@@ -5,6 +5,36 @@
 
 class Body;
 class Fixture;
+struct SolverData;
+struct ContactConstraint;
+
+struct alignas(16) ContactSimdBatch {
+    static constexpr int MAX_PTS = 4;
+
+    alignas(16) float nx[4] = {}, ny[4] = {}, nz[4] = {};
+    alignas(16) float t1x[4] = {}, t1y[4] = {}, t1z[4] = {};
+    alignas(16) float t2x[4] = {}, t2y[4] = {}, t2z[4] = {};
+    alignas(16) float imA[4] = {}, imB[4] = {};
+    alignas(16) float iAxx[4] = {}, iAyy[4] = {}, iAzz[4] = {}, iAxy[4] = {}, iAxz[4] = {}, iAyz[4] = {};
+    alignas(16) float iBxx[4] = {}, iByy[4] = {}, iBzz[4] = {}, iBxy[4] = {}, iBxz[4] = {}, iByz[4] = {};
+    alignas(16) float sFric[4] = {}, kFric[4] = {};
+
+    alignas(16) float rAx[MAX_PTS][4] = {}, rAy[MAX_PTS][4] = {}, rAz[MAX_PTS][4] = {};
+    alignas(16) float rBx[MAX_PTS][4] = {}, rBy[MAX_PTS][4] = {}, rBz[MAX_PTS][4] = {};
+    alignas(16) float nm[MAX_PTS][4] = {}, tm1[MAX_PTS][4] = {}, tm2[MAX_PTS][4] = {};
+    alignas(16) float bias[MAX_PTS][4] = {};
+    alignas(16) float depth[MAX_PTS][4] = {};
+    alignas(16) float active[MAX_PTS][4] = {};
+    alignas(16) float normalImpulse[MAX_PTS][4] = {};
+    alignas(16) float tangentImpulse1[MAX_PTS][4] = {};
+    alignas(16) float tangentImpulse2[MAX_PTS][4] = {};
+
+    ContactConstraint* ptrs[4] = {nullptr, nullptr, nullptr, nullptr};
+    SolverData* sA[4] = {nullptr, nullptr, nullptr, nullptr};
+    SolverData* sB[4] = {nullptr, nullptr, nullptr, nullptr};
+    int maxPts = 0;
+    bool enableFriction = false;
+};
 
 // Persistent feature key for 4-point 3D manifold warm-starting.
 struct ContactID {
@@ -64,6 +94,8 @@ struct ContactConstraint {
 
     static void preSolveSIMD(ContactConstraint** batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb);
     static void solveFastSIMD(ContactConstraint** batch);
+    static void preSolveBatchSIMD(ContactSimdBatch& batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb);
+    static void solveFastBatchSIMD(ContactSimdBatch& batch, bool writeBackImpulses = true);
 };
 
 struct StoredImpulse {

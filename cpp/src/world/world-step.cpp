@@ -57,8 +57,7 @@ void World::step() {
         }
     }
 
-    struct QueuedLoad { int index; float fx, fy, fz, tx, ty, tz; };
-    std::vector<QueuedLoad> stepLoads;
+    stepLoadsScratch.clear();
 
     const int bodyCount = static_cast<int>(bodiesList.size());
     for (int i = 0; i < bodyCount; ++i) {
@@ -72,7 +71,7 @@ void World::step() {
             float ty = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NTY)];
             float tz = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NTZ)];
             if (fx != 0 || fy != 0 || fz != 0 || tx != 0 || ty != 0 || tz != 0) {
-                stepLoads.push_back({i, fx, fy, fz, tx, ty, tz});
+                stepLoadsScratch.push_back({i, fx, fy, fz, tx, ty, tz});
             }
         }
 
@@ -109,7 +108,7 @@ void World::step() {
     const float subStepDt = timeStep / static_cast<float>(velocitySubSteps);
     for (int s = 0; s < velocitySubSteps; ++s) {
         if (s > 0) {
-            for (const auto& load : stepLoads) {
+            for (const auto& load : stepLoadsScratch) {
                 liveBodyFloatData[GET_BODY_FDATA_INDEX(load.index, BODY_FDATA_NFX)] += load.fx;
                 liveBodyFloatData[GET_BODY_FDATA_INDEX(load.index, BODY_FDATA_NFY)] += load.fy;
                 liveBodyFloatData[GET_BODY_FDATA_INDEX(load.index, BODY_FDATA_NFZ)] += load.fz;
@@ -227,20 +226,26 @@ void World::_doBroadPhase() {
     broadPhasePairs.clear();
 #ifdef GEARBOX_MT
     if (threadPool && fixturesList.size() >= 64) {
-        std::vector<Bvh::BroadphaseTask> tasks;
-        bvh.collectParallelTasks(tasks, 2);
-        if (tasks.size() > 1) {
-            std::vector<std::vector<std::pair<Fixture*, Fixture*>>> localPairs(tasks.size());
-            for (size_t t = 0; t < tasks.size(); ++t) {
-                threadPool->enqueueJob([this, &tasks, &localPairs, t]() {
-                    bvh.executeTask(tasks[t], [&localPairs, t](Fixture* fA, Fixture* fB) {
-                        localPairs[t].emplace_back(fA, fB);
+        bvh.collectParallelTasks(broadphaseTasksScratch, 2);
+        const size_t taskCount = broadphaseTasksScratch.size();
+        if (taskCount > 1) {
+            if (broadphaseLocalPairsScratch.size() < taskCount) {
+                broadphaseLocalPairsScratch.resize(taskCount);
+            }
+            for (size_t t = 0; t < taskCount; ++t) {
+                broadphaseLocalPairsScratch[t].clear();
+            }
+            for (size_t t = 0; t < taskCount; ++t) {
+                threadPool->enqueueJob([this, t]() {
+                    auto& out = broadphaseLocalPairsScratch[t];
+                    bvh.executeTask(broadphaseTasksScratch[t], [&out](Fixture* fA, Fixture* fB) {
+                        out.emplace_back(fA, fB);
                     });
                 });
             }
             threadPool->wait();
-            for (const auto& lp : localPairs) {
-                for (const auto& p : lp) {
+            for (size_t t = 0; t < taskCount; ++t) {
+                for (const auto& p : broadphaseLocalPairsScratch[t]) {
                     broadPhasePairs.push_back(p);
                     Fixture* fA = p.first;
                     Fixture* fB = p.second;
@@ -294,52 +299,130 @@ void World::_doNarrowPhase(float dt) {
 
 namespace {
 
-void colorIslandContacts(Island& island, int bodyCount) {
+inline int ctz64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctzll(x);
+#else
+    int n = 0;
+    while ((x & 1ULL) == 0ULL) { x >>= 1; ++n; }
+    return n;
+#endif
+}
+
+} // namespace
+
+void World::_colorIslandContacts(Island& island, int bodyCount) {
     island.contactBatches.clear();
     if (island.contacts.empty()) return;
 
-    // Greedy graph coloring: two contacts conflict if they share any dynamic body.
-    std::vector<std::vector<ContactConstraint*>> colors;
-    std::vector<std::vector<int>> colorUsedStamp;
-    std::vector<int> bodyStamp(bodyCount, -1);
+    if (static_cast<int>(colorMaskScratch.size()) < bodyCount) {
+        colorMaskScratch.resize(bodyCount, 0ULL);
+        colorGenScratch.resize(bodyCount, 0u);
+    }
+    if (++colorGenCounter == 0u) {
+        std::fill(colorGenScratch.begin(), colorGenScratch.end(), 0u);
+        colorGenCounter = 1u;
+    }
+    const uint32_t gen = colorGenCounter;
+
+    // Zero-allocation O(contacts) greedy graph coloring via 64-bit per-body color bitmasks
+    // and stack-allocated 4-wide batch accumulators.
+    ContactBatch4 accum[64];
+    int maxColor = -1;
 
     for (ContactConstraint* c : island.contacts) {
         int idxA = (c->a && c->a->type == ObjectType::DYNAMIC_OBJECT) ? c->a->worldIndex : -1;
         int idxB = (c->b && c->b->type == ObjectType::DYNAMIC_OBJECT) ? c->b->worldIndex : -1;
 
-        int chosen = -1;
-        for (int col = 0; col < static_cast<int>(colors.size()); ++col) {
-            bool conflict = false;
-            if (idxA >= 0 && colorUsedStamp[col][idxA] == 1) conflict = true;
-            if (idxB >= 0 && colorUsedStamp[col][idxB] == 1) conflict = true;
-            if (!conflict) {
-                chosen = col;
-                break;
+        uint64_t mA = (idxA >= 0 && colorGenScratch[idxA] == gen) ? colorMaskScratch[idxA] : 0ULL;
+        uint64_t mB = (idxB >= 0 && colorGenScratch[idxB] == gen) ? colorMaskScratch[idxB] : 0ULL;
+        uint64_t avail = ~(mA | mB);
+
+        if (avail != 0ULL) {
+            int col = ctz64(avail);
+            while (maxColor < col) {
+                accum[++maxColor].count = 0;
             }
+            uint64_t bit = 1ULL << col;
+            if (idxA >= 0) { colorGenScratch[idxA] = gen; colorMaskScratch[idxA] = mA | bit; }
+            if (idxB >= 0) { colorGenScratch[idxB] = gen; colorMaskScratch[idxB] = mB | bit; }
+
+            ContactBatch4& acc = accum[col];
+            acc.ptrs[acc.count++] = c;
+            if (acc.count == 4) {
+                island.contactBatches.push_back(acc);
+                acc.count = 0;
+            }
+        } else {
+            // Extraordinary fallback (>64 simultaneous contacts on one dynamic body): run as scalar batch
+            ContactBatch4 single;
+            single.ptrs[0] = c;
+            single.count = 1;
+            island.contactBatches.push_back(single);
         }
-        if (chosen < 0) {
-            chosen = static_cast<int>(colors.size());
-            colors.emplace_back();
-            colorUsedStamp.emplace_back(bodyCount, 0);
-        }
-        colors[chosen].push_back(c);
-        if (idxA >= 0) colorUsedStamp[chosen][idxA] = 1;
-        if (idxB >= 0) colorUsedStamp[chosen][idxB] = 1;
     }
 
-    for (auto& colorGroup : colors) {
-        for (size_t i = 0; i < colorGroup.size(); i += 4) {
-            std::vector<ContactConstraint*> batch;
-            batch.reserve(4);
-            for (size_t k = 0; k < 4 && (i + k) < colorGroup.size(); ++k) {
-                batch.push_back(colorGroup[i + k]);
-            }
-            island.contactBatches.push_back(std::move(batch));
+    for (int col = 0; col <= maxColor; ++col) {
+        if (accum[col].count > 0) {
+            island.contactBatches.push_back(accum[col]);
         }
     }
 }
 
-} // namespace
+void World::_colorIslandSprings(Island& island, int bodyCount) {
+    island.springBatches.clear();
+    if (island.springJoints.empty()) return;
+
+    if (static_cast<int>(colorMaskScratch.size()) < bodyCount) {
+        colorMaskScratch.resize(bodyCount, 0ULL);
+        colorGenScratch.resize(bodyCount, 0u);
+    }
+    if (++colorGenCounter == 0u) {
+        std::fill(colorGenScratch.begin(), colorGenScratch.end(), 0u);
+        colorGenCounter = 1u;
+    }
+    const uint32_t gen = colorGenCounter;
+
+    SpringBatch4 accum[64];
+    int maxColor = -1;
+
+    for (SpringJoint* sp : island.springJoints) {
+        int idxA = (sp->bodyA && sp->bodyA->type == ObjectType::DYNAMIC_OBJECT) ? sp->bodyA->worldIndex : -1;
+        int idxB = (sp->bodyB && sp->bodyB->type == ObjectType::DYNAMIC_OBJECT) ? sp->bodyB->worldIndex : -1;
+
+        uint64_t mA = (idxA >= 0 && colorGenScratch[idxA] == gen) ? colorMaskScratch[idxA] : 0ULL;
+        uint64_t mB = (idxB >= 0 && colorGenScratch[idxB] == gen) ? colorMaskScratch[idxB] : 0ULL;
+        uint64_t avail = ~(mA | mB);
+
+        if (avail != 0ULL) {
+            int col = ctz64(avail);
+            while (maxColor < col) {
+                accum[++maxColor].count = 0;
+            }
+            uint64_t bit = 1ULL << col;
+            if (idxA >= 0) { colorGenScratch[idxA] = gen; colorMaskScratch[idxA] = mA | bit; }
+            if (idxB >= 0) { colorGenScratch[idxB] = gen; colorMaskScratch[idxB] = mB | bit; }
+
+            SpringBatch4& acc = accum[col];
+            acc.ptrs[acc.count++] = sp;
+            if (acc.count == 4) {
+                island.springBatches.push_back(acc);
+                acc.count = 0;
+            }
+        } else {
+            SpringBatch4 single;
+            single.ptrs[0] = sp;
+            single.count = 1;
+            island.springBatches.push_back(single);
+        }
+    }
+
+    for (int col = 0; col <= maxColor; ++col) {
+        if (accum[col].count > 0) {
+            island.springBatches.push_back(accum[col]);
+        }
+    }
+}
 
 void World::_buildAndSolveIslands(float dt) {
     const int bodyCount = static_cast<int>(bodiesList.size());
@@ -350,50 +433,61 @@ void World::_buildAndSolveIslands(float dt) {
         solverBodies[i] = bodiesList[i]->getSolverData();
     }
 
-    // Build per-body contact & joint adjacency for DFS island splitting
-    std::vector<std::vector<ContactConstraint*>> bodyContacts(bodyCount);
+    // Lazily size reusable per-body adjacency & DFS scratchpads (zero per-step heap allocations)
+    if (static_cast<int>(bodyContactsScratch.size()) < bodyCount) {
+        bodyContactsScratch.resize(bodyCount);
+    }
+    if (static_cast<int>(bodyJointsScratch.size()) < bodyCount) {
+        bodyJointsScratch.resize(bodyCount);
+    }
+    if (static_cast<int>(visitedScratch.size()) < bodyCount) {
+        visitedScratch.resize(bodyCount, 0);
+    }
+    for (int i = 0; i < bodyCount; ++i) {
+        bodyContactsScratch[i].clear();
+        bodyJointsScratch[i].clear();
+        visitedScratch[i] = 0;
+    }
+
     for (auto& c : contactConstraints) {
         c.inIsland = false;
         c.context.a = &solverBodies[c.a->worldIndex];
         c.context.b = &solverBodies[c.b->worldIndex];
-        if (c.a->type == ObjectType::DYNAMIC_OBJECT) bodyContacts[c.a->worldIndex].push_back(&c);
-        if (c.b->type == ObjectType::DYNAMIC_OBJECT) bodyContacts[c.b->worldIndex].push_back(&c);
+        if (c.a->type == ObjectType::DYNAMIC_OBJECT) bodyContactsScratch[c.a->worldIndex].push_back(&c);
+        if (c.b->type == ObjectType::DYNAMIC_OBJECT) bodyContactsScratch[c.b->worldIndex].push_back(&c);
     }
 
-    std::vector<std::vector<Joint*>> bodyJoints(bodyCount);
     for (auto& pair : jointsMap) {
         Joint* j = pair.second.get();
         j->inIsland = false;
         if (j->bodyA) {
             j->context.a = &solverBodies[j->bodyA->worldIndex];
-            if (j->bodyA->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[j->bodyA->worldIndex].push_back(j);
+            if (j->bodyA->type == ObjectType::DYNAMIC_OBJECT) bodyJointsScratch[j->bodyA->worldIndex].push_back(j);
         }
         if (j->bodyB) {
             j->context.b = &solverBodies[j->bodyB->worldIndex];
-            if (j->bodyB->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[j->bodyB->worldIndex].push_back(j);
+            if (j->bodyB->type == ObjectType::DYNAMIC_OBJECT) bodyJointsScratch[j->bodyB->worldIndex].push_back(j);
         }
         if (j->getType() == JointType::GEAR) {
             auto* gj = static_cast<GearJoint*>(j);
             if (gj->bodyC) {
                 gj->context.c = &solverBodies[gj->bodyC->worldIndex];
-                if (gj->bodyC->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[gj->bodyC->worldIndex].push_back(j);
+                if (gj->bodyC->type == ObjectType::DYNAMIC_OBJECT) bodyJointsScratch[gj->bodyC->worldIndex].push_back(j);
             }
             if (gj->bodyD) {
                 gj->context.d = &solverBodies[gj->bodyD->worldIndex];
-                if (gj->bodyD->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[gj->bodyD->worldIndex].push_back(j);
+                if (gj->bodyD->type == ObjectType::DYNAMIC_OBJECT) bodyJointsScratch[gj->bodyD->worldIndex].push_back(j);
             }
         }
     }
 
     // DFS island splitting over awake dynamic bodies
-    std::vector<uint8_t> visited(bodyCount, 0);
-    std::vector<Body*> dfsStack;
-    dfsStack.reserve(bodyCount);
+    dfsStackScratch.clear();
     size_t islandCount = 0;
 
     for (int i = 0; i < bodyCount; ++i) {
         Body* seed = bodiesList[i];
-        if (!seed || visited[i] || seed->isSleeping || seed->type != ObjectType::DYNAMIC_OBJECT) {
+        if (!seed || visitedScratch[i] || seed->isSleeping || seed->type != ObjectType::DYNAMIC_OBJECT) {
             continue;
         }
 
@@ -403,37 +497,42 @@ void World::_buildAndSolveIslands(float dt) {
         Island& island = islandScratch[islandCount++];
         island.clear();
 
-        visited[i] = 1;
-        dfsStack.clear();
-        dfsStack.push_back(seed);
+        visitedScratch[i] = 1;
+        dfsStackScratch.clear();
+        dfsStackScratch.push_back(seed);
 
-        while (!dfsStack.empty()) {
-            Body* b = dfsStack.back();
-            dfsStack.pop_back();
+        while (!dfsStackScratch.empty()) {
+            Body* b = dfsStackScratch.back();
+            dfsStackScratch.pop_back();
             if (b->isSleeping) b->wakeUp();
             island.bodies.push_back(b);
 
-            for (ContactConstraint* c : bodyContacts[b->worldIndex]) {
+            for (ContactConstraint* c : bodyContactsScratch[b->worldIndex]) {
                 if (c->inIsland) continue;
                 c->inIsland = true;
                 island.contacts.push_back(c);
 
                 Body* other = (c->a == b) ? c->b : c->a;
-                if (other && other->type == ObjectType::DYNAMIC_OBJECT && !visited[other->worldIndex]) {
-                    visited[other->worldIndex] = 1;
-                    dfsStack.push_back(other);
+                if (other && other->type == ObjectType::DYNAMIC_OBJECT && !visitedScratch[other->worldIndex]) {
+                    visitedScratch[other->worldIndex] = 1;
+                    dfsStackScratch.push_back(other);
                 }
             }
 
-            for (Joint* j : bodyJoints[b->worldIndex]) {
+            for (Joint* j : bodyJointsScratch[b->worldIndex]) {
                 if (j->inIsland) continue;
                 j->inIsland = true;
                 island.joints.push_back(j);
+                if (j->getType() == JointType::SPRING) {
+                    island.springJoints.push_back(static_cast<SpringJoint*>(j));
+                } else {
+                    island.nonSpringJoints.push_back(j);
+                }
 
                 auto pushOther = [&](Body* other) {
-                    if (other && other->type == ObjectType::DYNAMIC_OBJECT && !visited[other->worldIndex]) {
-                        visited[other->worldIndex] = 1;
-                        dfsStack.push_back(other);
+                    if (other && other->type == ObjectType::DYNAMIC_OBJECT && !visitedScratch[other->worldIndex]) {
+                        visitedScratch[other->worldIndex] = 1;
+                        dfsStackScratch.push_back(other);
                     }
                 };
                 pushOther(j->bodyA);
@@ -446,7 +545,8 @@ void World::_buildAndSolveIslands(float dt) {
             }
         }
 
-        colorIslandContacts(island, bodyCount);
+        _colorIslandContacts(island, bodyCount);
+        _colorIslandSprings(island, bodyCount);
     }
 
     // Solve velocity constraints across islands (parallelized via ThreadPool when GEARBOX_MT is active)
@@ -552,41 +652,70 @@ void World::_buildAndSolveIslands(float dt) {
 }
 
 void World::_solveIsland(Island& island, float dt) {
-    // Pre-solve constraints (warm start + 3D KRB energy tax + effective mass)
-    for (Joint* j : island.joints) j->preSolve(dt);
+    // 1. Pre-solve non-spring joints
+    for (Joint* j : island.nonSpringJoints) {
+        j->preSolve(dt);
+    }
 
-    for (auto& batch : island.contactBatches) {
-        if (batch.size() == 4) {
-            ContactConstraint* ptrs[4] = {batch[0], batch[1], batch[2], batch[3]};
-            ContactConstraint::preSolveSIMD(ptrs, dt, hasRestitution, hasPenetrationResolution, hasFriction, hasKrb);
+    // 2. Pre-solve contacts ONCE into pre-packed 4-wide ContactSimdBatch structs (zero per-iter gather)
+    island.simdContactBatches.clear();
+    island.scalarContacts.clear();
+    for (const auto& batch : island.contactBatches) {
+        if (batch.count == 4) {
+            island.simdContactBatches.emplace_back();
+            ContactSimdBatch& sb = island.simdContactBatches.back();
+            for (int k = 0; k < 4; ++k) sb.ptrs[k] = batch.ptrs[k];
+            ContactConstraint::preSolveBatchSIMD(sb, dt, hasRestitution, hasPenetrationResolution, hasFriction, hasKrb);
         } else {
-            for (ContactConstraint* c : batch) {
+            for (int k = 0; k < batch.count; ++k) {
+                ContactConstraint* c = batch.ptrs[k];
                 c->preSolve(dt, hasRestitution, hasPenetrationResolution, hasFriction, hasKrb);
+                island.scalarContacts.push_back(c);
             }
         }
     }
 
-    // Single-pass PGS velocity loop with Gearbox2D's interleaved order:
-    // joints -> contacts -> soft springs (so contacts-last does not starve soft springs).
+    // 3. Pre-solve soft springs ONCE into pre-packed 4-wide SpringSimdBatch structs
+    island.simdSpringBatches.clear();
+    island.scalarSprings.clear();
+    for (const auto& batch : island.springBatches) {
+        if (batch.count == 4) {
+            island.simdSpringBatches.emplace_back();
+            SpringSimdBatch& sb = island.simdSpringBatches.back();
+            sb.count = 4;
+            for (int k = 0; k < 4; ++k) sb.ptrs[k] = batch.ptrs[k];
+            SpringJoint::preSolveBatchSIMD(sb, dt);
+        } else {
+            for (int k = 0; k < batch.count; ++k) {
+                SpringJoint* sp = batch.ptrs[k];
+                sp->preSolve(dt);
+                island.scalarSprings.push_back(sp);
+            }
+        }
+    }
+
+    // 4. Single-pass PGS velocity loop with interleaved order:
+    // non-spring joints -> contacts -> soft springs (so contacts-last does not starve soft springs).
     for (int iter = 0; iter < velocityIterations; ++iter) {
-        for (Joint* j : island.joints) {
-            if (j->getType() == JointType::SPRING) continue;
+        const bool isLastIter = (iter == velocityIterations - 1);
+        for (Joint* j : island.nonSpringJoints) {
             j->solveFast();
         }
-        for (auto& batch : island.contactBatches) {
-            if (batch.size() == 4) {
-                ContactConstraint* ptrs[4] = {batch[0], batch[1], batch[2], batch[3]};
-                ContactConstraint::solveFastSIMD(ptrs);
-            } else {
-                for (ContactConstraint* c : batch) c->solveFast();
-            }
+        for (auto& sb : island.simdContactBatches) {
+            ContactConstraint::solveFastBatchSIMD(sb, isLastIter);
         }
-        for (Joint* j : island.joints) {
-            if (j->getType() == JointType::SPRING) j->solveFast();
+        for (ContactConstraint* c : island.scalarContacts) {
+            c->solveFast();
+        }
+        for (auto& sb : island.simdSpringBatches) {
+            SpringJoint::solveFastBatchSIMD(sb, isLastIter);
+        }
+        for (SpringJoint* sp : island.scalarSprings) {
+            sp->solveFast();
         }
     }
 
-    // Write solved velocities back to SoA buffers
+    // 5. Write solved velocities back to SoA buffers
     for (Body* b : island.bodies) {
         b->setSolverData(solverBodies[b->worldIndex]);
     }
