@@ -60,7 +60,7 @@ struct ContactConstraint {
     void preSolve(float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb);
     void solve(bool enableNormal, bool enableFriction);
     void solveFast();
-    void solvePosition();
+    void solvePosition(bool reverse = false);
 
     static void preSolveSIMD(ContactConstraint** batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb);
     static void solveFastSIMD(ContactConstraint** batch);
@@ -68,6 +68,8 @@ struct ContactConstraint {
 
 struct StoredImpulse {
     ContactID id;
+    Vec3 localAnchorA;
+    Vec3 localAnchorB;
     float normalImpulse = 0.0f;
     float tangentImpulse1 = 0.0f;
     float tangentImpulse2 = 0.0f;

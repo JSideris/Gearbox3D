@@ -486,6 +486,8 @@ void World::_buildAndSolveIslands(float dt) {
             for (int i = 0; i < c->pointCount; ++i) {
                 if (ws.count < WarmStartData::MAX_STORED_IMPULSES) {
                     ws.impulses[ws.count].id = c->points[i].id;
+                    ws.impulses[ws.count].localAnchorA = c->points[i].localAnchorA;
+                    ws.impulses[ws.count].localAnchorB = c->points[i].localAnchorB;
                     ws.impulses[ws.count].normalImpulse = c->points[i].normalImpulse;
                     ws.impulses[ws.count].tangentImpulse1 = c->points[i].tangentImpulse1;
                     ws.impulses[ws.count].tangentImpulse2 = c->points[i].tangentImpulse2;
@@ -500,8 +502,10 @@ void World::_buildAndSolveIslands(float dt) {
     // Integrate positions for all awake bodies using 4-wide SIMD
     _integratePositionsSIMD(dt);
 
-    // Position correction iterations per island
-    if (hasPenetrationResolution && positionIterations > 0) {
+    // Position correction iterations per island:
+    // Joint position correction always runs when positionIterations > 0, decoupled from
+    // contact penetration resolution (hasPenetrationResolution).
+    if (positionIterations > 0) {
 #ifdef GEARBOX_MT
         if (threadPool && islandCount > 1) {
             for (size_t idx = 0; idx < islandCount; ++idx) {
@@ -509,7 +513,14 @@ void World::_buildAndSolveIslands(float dt) {
                     Island& isl = islandScratch[idx];
                     for (int iter = 0; iter < positionIterations; ++iter) {
                         for (Joint* j : isl.joints) j->solvePosition();
-                        for (ContactConstraint* c : isl.contacts) c->solvePosition();
+                        if (hasPenetrationResolution) {
+                            const bool rev = (iter & 1) != 0;
+                            if (!rev) {
+                                for (ContactConstraint* c : isl.contacts) c->solvePosition(false);
+                            } else {
+                                for (size_t ci = isl.contacts.size(); ci-- > 0;) isl.contacts[ci]->solvePosition(true);
+                            }
+                        }
                     }
                 });
             }
@@ -521,7 +532,14 @@ void World::_buildAndSolveIslands(float dt) {
                 Island& isl = islandScratch[idx];
                 for (int iter = 0; iter < positionIterations; ++iter) {
                     for (Joint* j : isl.joints) j->solvePosition();
-                    for (ContactConstraint* c : isl.contacts) c->solvePosition();
+                    if (hasPenetrationResolution) {
+                        const bool rev = (iter & 1) != 0;
+                        if (!rev) {
+                            for (ContactConstraint* c : isl.contacts) c->solvePosition(false);
+                        } else {
+                            for (size_t ci = isl.contacts.size(); ci-- > 0;) isl.contacts[ci]->solvePosition(true);
+                        }
+                    }
                 }
             }
         }

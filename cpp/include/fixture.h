@@ -4,6 +4,7 @@
 #include "debug.h"
 #include "vec3.h"
 #include "quat.h"
+#include "mat3.h"
 #include "aabb.h"
 #include "constants.h"
 
@@ -14,7 +15,8 @@ struct CollisionProperties;
 
 struct MassData3D {
     float mass = 0.0f;
-    Vec3 inertiaDiag = {0.0f, 0.0f, 0.0f}; // Principal diagonal inertia about fixture local origin
+    Vec3 inertiaDiag = {0.0f, 0.0f, 0.0f}; // Diagonal inertia about fixture local origin
+    SymMat3 inertiaCom = {};               // Full symmetric 3x3 inertia tensor about local center of mass
     Vec3 center = {0.0f, 0.0f, 0.0f};      // Local center of mass
 };
 

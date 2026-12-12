@@ -66,6 +66,30 @@ struct Mat3 {
         };
     }
 
+    // Rotate a general symmetric 3x3 tensor S by this rotation matrix: R * S * R^T.
+    SymMat3 transformSymMat3(const SymMat3& S) const {
+        float a00 = m00 * S.xx + m01 * S.xy + m02 * S.xz;
+        float a01 = m00 * S.xy + m01 * S.yy + m02 * S.yz;
+        float a02 = m00 * S.xz + m01 * S.yz + m02 * S.zz;
+
+        float a10 = m10 * S.xx + m11 * S.xy + m12 * S.xz;
+        float a11 = m10 * S.xy + m11 * S.yy + m12 * S.yz;
+        float a12 = m10 * S.xz + m11 * S.yz + m12 * S.zz;
+
+        float a20 = m20 * S.xx + m21 * S.xy + m22 * S.xz;
+        float a21 = m20 * S.xy + m21 * S.yy + m22 * S.yz;
+        float a22 = m20 * S.xz + m21 * S.yz + m22 * S.zz;
+
+        return {
+            a00 * m00 + a01 * m01 + a02 * m02,
+            a10 * m10 + a11 * m11 + a12 * m12,
+            a20 * m20 + a21 * m21 + a22 * m22,
+            a00 * m10 + a01 * m11 + a02 * m12,
+            a00 * m20 + a01 * m21 + a02 * m22,
+            a10 * m20 + a11 * m21 + a12 * m22
+        };
+    }
+
     // Absolute-value rotation applied to half-extents (for fast OBB -> AABB).
     Vec3 absMul(const Vec3& halfExtents) const {
         return {

@@ -219,6 +219,7 @@ MassData3D Fixture::getMassData() const {
         case ObjectShape::POINT: {
             md.mass = d;
             md.inertiaDiag = {0.0f, 0.0f, 0.0f};
+            md.inertiaCom = {};
             break;
         }
         case ObjectShape::SPHERE: {
@@ -226,6 +227,7 @@ MassData3D Fixture::getMassData() const {
             md.mass = (4.0f / 3.0f) * PI * r * r * r * d;
             float i = 0.4f * md.mass * r * r;
             md.inertiaDiag = {i, i, i};
+            md.inertiaCom = SymMat3::diagonal(i, i, i);
             break;
         }
         case ObjectShape::BOX: {
@@ -237,6 +239,7 @@ MassData3D Fixture::getMassData() const {
                 (1.0f / 12.0f) * md.mass * (w * w + dep * dep),
                 (1.0f / 12.0f) * md.mass * (w * w + ht * ht)
             };
+            md.inertiaCom = SymMat3::diagonal(md.inertiaDiag.x, md.inertiaDiag.y, md.inertiaDiag.z);
             break;
         }
         case ObjectShape::CYLINDER: {
@@ -247,6 +250,7 @@ MassData3D Fixture::getMassData() const {
             float iy = 0.5f * md.mass * r * r;
             float ixz = (1.0f / 12.0f) * md.mass * (3.0f * r * r + h * h);
             md.inertiaDiag = {ixz, iy, ixz};
+            md.inertiaCom = SymMat3::diagonal(ixz, iy, ixz);
             break;
         }
         case ObjectShape::CAPSULE: {
@@ -260,33 +264,117 @@ MassData3D Fixture::getMassData() const {
             float ixz = cylMass * (h * h / 12.0f + r * r * 0.25f) +
                         sphMass * (0.4f * r * r + hh * hh + 0.375f * r * h);
             md.inertiaDiag = {ixz, iy, ixz};
+            md.inertiaCom = SymMat3::diagonal(ixz, iy, ixz);
             break;
         }
         case ObjectShape::CONVEX_HULL: {
             const auto* entry = world.shapePool.get(shapeHandle);
             if (entry && entry->kind == PooledShapeKind::CONVEX_HULL && !entry->hull.vertices.empty()) {
                 const auto& hull = entry->hull;
-                float vol = 0.0f;
                 if (hull.indices.size() >= 3) {
-                    // Exact signed tetrahedral volume sum
+                    // Exact signed tetrahedral mass, center of mass, and 3x3 inertia tensor integration.
+                    // Translate vertices by their average first to avoid catastrophic cancellation on off-origin hulls.
+                    Vec3 ref{0.0f, 0.0f, 0.0f};
+                    for (const Vec3& v : hull.vertices) ref += v;
+                    ref *= (1.0f / static_cast<float>(hull.vertices.size()));
+
+                    double signedVol = 0.0;
+                    double cx = 0.0, cy = 0.0, cz = 0.0;
+                    double intXX = 0.0, intYY = 0.0, intZZ = 0.0;
+                    double intXY = 0.0, intXZ = 0.0, intYZ = 0.0;
+
+                    auto secondDiag = [](double u0, double u1, double u2) {
+                        return u0 * u0 + u1 * u1 + u2 * u2 + u0 * u1 + u1 * u2 + u2 * u0;
+                    };
+                    auto secondCross = [](double u0, double u1, double u2, double v0, double v1, double v2) {
+                        return 2.0 * (u0 * v0 + u1 * v1 + u2 * v2)
+                             + u0 * v1 + u1 * v0 + u1 * v2 + u2 * v1 + u2 * v0 + u0 * v2;
+                    };
+
                     for (size_t i = 0; i + 2 < hull.indices.size(); i += 3) {
-                        const Vec3& v0 = hull.vertices[hull.indices[i]];
-                        const Vec3& v1 = hull.vertices[hull.indices[i + 1]];
-                        const Vec3& v2 = hull.vertices[hull.indices[i + 2]];
-                        vol += v0.dot(v1.cross(v2)) / 6.0f;
+                        const Vec3 a = hull.vertices[hull.indices[i]] - ref;
+                        const Vec3 b = hull.vertices[hull.indices[i + 1]] - ref;
+                        const Vec3 c = hull.vertices[hull.indices[i + 2]] - ref;
+                        const double det =
+                            static_cast<double>(a.x) * (static_cast<double>(b.y) * c.z - static_cast<double>(b.z) * c.y) -
+                            static_cast<double>(a.y) * (static_cast<double>(b.x) * c.z - static_cast<double>(b.z) * c.x) +
+                            static_cast<double>(a.z) * (static_cast<double>(b.x) * c.y - static_cast<double>(b.y) * c.x);
+                        const double tetVol = det / 6.0;
+                        signedVol += tetVol;
+                        cx += tetVol * 0.25 * (static_cast<double>(a.x) + b.x + c.x);
+                        cy += tetVol * 0.25 * (static_cast<double>(a.y) + b.y + c.y);
+                        cz += tetVol * 0.25 * (static_cast<double>(a.z) + b.z + c.z);
+
+                        intXX += (tetVol / 10.0) * secondDiag(a.x, b.x, c.x);
+                        intYY += (tetVol / 10.0) * secondDiag(a.y, b.y, c.y);
+                        intZZ += (tetVol / 10.0) * secondDiag(a.z, b.z, c.z);
+                        intXY += (tetVol / 20.0) * secondCross(a.x, b.x, c.x, a.y, b.y, c.y);
+                        intXZ += (tetVol / 20.0) * secondCross(a.x, b.x, c.x, a.z, b.z, c.z);
+                        intYZ += (tetVol / 20.0) * secondCross(a.y, b.y, c.y, a.z, b.z, c.z);
                     }
-                    vol = std::fabs(vol);
+
+                    const double sign = (signedVol < 0.0) ? -1.0 : 1.0;
+                    const double vol = signedVol * sign;
+                    if (vol > 1e-8) {
+                        const double dd = static_cast<double>(d);
+                        const double mass = vol * dd;
+                        const double rcx = (cx * sign) / vol;
+                        const double rcy = (cy * sign) / vol;
+                        const double rcz = (cz * sign) / vol;
+
+                        const double sXX = intXX * sign;
+                        const double sYY = intYY * sign;
+                        const double sZZ = intZZ * sign;
+                        const double sXY = intXY * sign;
+                        const double sXZ = intXZ * sign;
+                        const double sYZ = intYZ * sign;
+
+                        // Inertia tensor about center of mass
+                        const double icXX = std::max(0.0, dd * (sYY + sZZ) - mass * (rcy * rcy + rcz * rcz));
+                        const double icYY = std::max(0.0, dd * (sXX + sZZ) - mass * (rcx * rcx + rcz * rcz));
+                        const double icZZ = std::max(0.0, dd * (sXX + sYY) - mass * (rcx * rcx + rcy * rcy));
+                        const double icXY = -dd * sXY + mass * (rcx * rcy);
+                        const double icXZ = -dd * sXZ + mass * (rcx * rcz);
+                        const double icYZ = -dd * sYZ + mass * (rcy * rcz);
+
+                        md.mass = static_cast<float>(mass);
+                        md.center = {
+                            ref.x + static_cast<float>(rcx),
+                            ref.y + static_cast<float>(rcy),
+                            ref.z + static_cast<float>(rcz)
+                        };
+                        md.inertiaCom = {
+                            static_cast<float>(icXX),
+                            static_cast<float>(icYY),
+                            static_cast<float>(icZZ),
+                            static_cast<float>(icXY),
+                            static_cast<float>(icXZ),
+                            static_cast<float>(icYZ)
+                        };
+                        md.inertiaDiag = {
+                            md.inertiaCom.xx + md.mass * (md.center.y * md.center.y + md.center.z * md.center.z),
+                            md.inertiaCom.yy + md.mass * (md.center.x * md.center.x + md.center.z * md.center.z),
+                            md.inertiaCom.zz + md.mass * (md.center.x * md.center.x + md.center.y * md.center.y)
+                        };
+                        break;
+                    }
                 }
+
+                // Fallback for degenerate / flat hulls without non-zero volume
                 Vec3 ext = hull.localAabb.extents();
-                if (vol <= 1e-6f) {
-                    vol = std::max(1e-4f, (2.0f * ext.x) * (2.0f * ext.y) * (2.0f * ext.z));
-                }
-                md.mass = vol * d;
+                Vec3 ctr = hull.localAabb.center();
                 float w = 2.0f * ext.x, ht = 2.0f * ext.y, dep = 2.0f * ext.z;
+                float vol = std::max(1e-4f, w * ht * dep);
+                md.mass = vol * d;
+                md.center = ctr;
+                float ix = (1.0f / 12.0f) * md.mass * (ht * ht + dep * dep);
+                float iy = (1.0f / 12.0f) * md.mass * (w * w + dep * dep);
+                float iz = (1.0f / 12.0f) * md.mass * (w * w + ht * ht);
+                md.inertiaCom = SymMat3::diagonal(ix, iy, iz);
                 md.inertiaDiag = {
-                    (1.0f / 12.0f) * md.mass * (ht * ht + dep * dep),
-                    (1.0f / 12.0f) * md.mass * (w * w + dep * dep),
-                    (1.0f / 12.0f) * md.mass * (w * w + ht * ht)
+                    ix + md.mass * (ctr.y * ctr.y + ctr.z * ctr.z),
+                    iy + md.mass * (ctr.x * ctr.x + ctr.z * ctr.z),
+                    iz + md.mass * (ctr.x * ctr.x + ctr.y * ctr.y)
                 };
             }
             break;
@@ -294,6 +382,7 @@ MassData3D Fixture::getMassData() const {
         default:
             md.mass = 0.0f;
             md.inertiaDiag = {0.0f, 0.0f, 0.0f};
+            md.inertiaCom = {};
             break;
     }
     return md;

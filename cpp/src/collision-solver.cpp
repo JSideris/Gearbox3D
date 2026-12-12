@@ -293,17 +293,18 @@ ManifoldResult collideBoxPlane(const Fixture* fBox, const FixtureTransform& tfBo
 // --- 5. Box - Box (15-axis SAT + Sutherland-Hodgman face clipping -> 4-pt manifold) ---
 struct ClipVertex {
     Vec3 pos;
-    uint32_t id;
+    uint32_t id; // Low byte: incoming edge/vertex tag, next byte: outgoing edge tag
 };
 
 std::vector<ClipVertex> clipPolygonAgainstPlane(const std::vector<ClipVertex>& poly,
                                                 const Vec3& planeNormal,
                                                 float planeOffset,
-                                                uint32_t edgeTag) {
+                                                uint32_t planeEdgeTag) {
     std::vector<ClipVertex> out;
     if (poly.empty()) return out;
     out.reserve(poly.size() + 1);
 
+    const uint32_t tag = planeEdgeTag & 0xFFu;
     const size_t n = poly.size();
     for (size_t i = 0; i < n; ++i) {
         const ClipVertex& a = poly[i];
@@ -318,10 +319,14 @@ std::vector<ClipVertex> clipPolygonAgainstPlane(const std::vector<ClipVertex>& p
             out.push_back(b);
         } else if (aIn && !bIn) {
             float t = da / (da - db);
-            out.push_back({a.pos + (b.pos - a.pos) * t, (a.id & 0xFFFFu) | (edgeTag << 16)});
+            // Exiting plane: incoming edge is (a->b) == a.outEdge (or a.id low byte), outgoing edge is planeEdgeTag
+            uint32_t inEdge = ((a.id >> 8) & 0xFFu) ? ((a.id >> 8) & 0xFFu) : (a.id & 0xFFu);
+            out.push_back({a.pos + (b.pos - a.pos) * t, (tag << 8) | inEdge});
         } else if (!aIn && bIn) {
             float t = da / (da - db);
-            out.push_back({a.pos + (b.pos - a.pos) * t, (b.id & 0xFFFFu) | (edgeTag << 16)});
+            // Entering plane: incoming edge is planeEdgeTag, outgoing edge is (a->b) == b.inEdge
+            uint32_t outEdge = b.id & 0xFFu;
+            out.push_back({a.pos + (b.pos - a.pos) * t, (outEdge << 8) | tag});
             out.push_back(b);
         }
     }
@@ -350,11 +355,13 @@ void buildIncidentFace(const FixtureTransform& tf, const Vec3& h, const Vec3& re
     Vec3 u = axes[uAxis] * vecComp(h, uAxis);
     Vec3 v = axes[vAxis] * vecComp(h, vAxis);
 
+    // Incident edges 1..4 connect v0->v1 (1), v1->v2 (2), v2->v3 (3), v3->v0 (4);
+    // vertex id packs (outEdge << 8) | inEdge (non-zero bytes).
     outVerts.resize(4);
-    outVerts[0] = {faceCenter - u - v, (outFaceIdx << 4) | 0u};
-    outVerts[1] = {faceCenter + u - v, (outFaceIdx << 4) | 1u};
-    outVerts[2] = {faceCenter + u + v, (outFaceIdx << 4) | 2u};
-    outVerts[3] = {faceCenter - u + v, (outFaceIdx << 4) | 3u};
+    outVerts[0] = {faceCenter - u - v, (1u << 8) | 4u};
+    outVerts[1] = {faceCenter + u - v, (2u << 8) | 1u};
+    outVerts[2] = {faceCenter + u + v, (3u << 8) | 2u};
+    outVerts[3] = {faceCenter - u + v, (4u << 8) | 3u};
 }
 
 Vec3 closestPointsOnSegments(const Vec3& p1, const Vec3& d1, float halfLen1,
@@ -421,7 +428,7 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
         float dist = std::fabs(toB.dot(axis));
         float pen = (rA + rB) - dist;
         if (pen < -margin) return res;
-        if (pen < bestPen - 1e-4f) {
+        if (pen < bestPen - 1e-3f) {
             bestPen = pen;
             bestCode = 3 + i;
             bestAxis = (toB.dot(axis) >= 0.0f) ? axis : -axis;
@@ -498,11 +505,11 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
     int vAxis = (refAxisIdx + 2) % 3;
     Vec3 refFaceCenter = tfRef.pos + refNormal * vecComp(hRef, refAxisIdx);
 
-    // Clip incident quad against the 4 side planes of the reference face
-    poly = clipPolygonAgainstPlane(poly,  refAxes[uAxis],  refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 1u);
-    poly = clipPolygonAgainstPlane(poly, -refAxes[uAxis], -refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 2u);
-    poly = clipPolygonAgainstPlane(poly,  refAxes[vAxis],  refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 3u);
-    poly = clipPolygonAgainstPlane(poly, -refAxes[vAxis], -refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 4u);
+    // Clip incident quad against the 4 side planes of the reference face (tags 16..19 distinct from incident edges 1..4)
+    poly = clipPolygonAgainstPlane(poly,  refAxes[uAxis],  refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 16u);
+    poly = clipPolygonAgainstPlane(poly, -refAxes[uAxis], -refAxes[uAxis].dot(refFaceCenter) + vecComp(hRef, uAxis), 17u);
+    poly = clipPolygonAgainstPlane(poly,  refAxes[vAxis],  refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 18u);
+    poly = clipPolygonAgainstPlane(poly, -refAxes[vAxis], -refAxes[vAxis].dot(refFaceCenter) + vecComp(hRef, vAxis), 19u);
 
     float refPlaneOffset = refNormal.dot(refFaceCenter);
     std::vector<RawContactPoint> candidates;
@@ -513,7 +520,9 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
         if (depth >= -margin) {
             // Project onto reference plane midpoint for balanced torque arms
             Vec3 contactPt = cv.pos + refNormal * (0.5f * depth);
-            uint32_t key = (static_cast<uint32_t>(bestCode) << 24) ^ cv.id;
+            uint32_t key = (static_cast<uint32_t>(bestCode) << 24) |
+                           ((incFaceIdx & 0xFFu) << 16) |
+                           (cv.id & 0xFFFFu);
             candidates.push_back({contactPt, depth, key});
         }
     }
@@ -2037,9 +2046,10 @@ bool CollisionSolver::solvePair(Fixture* fA, Fixture* fB, float dt, std::vector<
     const float combinedStaticFriction = std::sqrt(std::max(0.0f, fA->getStaticFriction() * fB->getStaticFriction()));
     const float combinedKineticFriction = std::sqrt(std::max(0.0f, fA->getKineticFriction() * fB->getKineticFriction()));
 
-    // Warm-start lookup by canonical fixture ID pair + ContactID feature key
+    // Warm-start lookup by canonical fixture ID pair + ContactID feature key (with 1-to-1 proximity fallback)
     auto wsIt = world.warmStartImpulses.find({fA->id, fB->id});
     const WarmStartData* ws = (wsIt != world.warmStartImpulses.end()) ? &wsIt->second : nullptr;
+    bool wsUsed[WarmStartData::MAX_STORED_IMPULSES] = {};
 
     for (const auto& manifold : manifolds) {
         ContactConstraint cc;
@@ -2053,6 +2063,8 @@ bool CollisionSolver::solvePair(Fixture* fA, Fixture* fB, float dt, std::vector<
         cc.kineticFriction = combinedKineticFriction;
         cc.pointCount = manifold.count;
 
+        bool ptMatched[ContactConstraint::MAX_MANIFOLD_POINTS] = {};
+
         for (int i = 0; i < manifold.count; ++i) {
             ContactPoint& cp = cc.points[i];
             cp.point = manifold.points[i].point;
@@ -2063,12 +2075,42 @@ bool CollisionSolver::solvePair(Fixture* fA, Fixture* fB, float dt, std::vector<
 
             if (ws) {
                 for (int k = 0; k < ws->count; ++k) {
-                    if (ws->impulses[k].id == cp.id) {
+                    if (!wsUsed[k] && ws->impulses[k].id == cp.id) {
                         cp.normalImpulse = ws->impulses[k].normalImpulse;
                         cp.tangentImpulse1 = ws->impulses[k].tangentImpulse1;
                         cp.tangentImpulse2 = ws->impulses[k].tangentImpulse2;
+                        wsUsed[k] = true;
+                        ptMatched[i] = true;
                         break;
                     }
+                }
+            }
+        }
+
+        // Spatial proximity fallback when a corner crosses a clip boundary or reference face flips
+        if (ws) {
+            constexpr float kMaxMatchDistSq = 0.04f * 0.04f;
+            for (int i = 0; i < manifold.count; ++i) {
+                if (ptMatched[i]) continue;
+                ContactPoint& cp = cc.points[i];
+                int bestK = -1;
+                float bestDistSq = kMaxMatchDistSq;
+                for (int k = 0; k < ws->count; ++k) {
+                    if (wsUsed[k]) continue;
+                    float dA = (cp.localAnchorA - ws->impulses[k].localAnchorA).magnitudeSquared();
+                    float dB = (cp.localAnchorB - ws->impulses[k].localAnchorB).magnitudeSquared();
+                    float d2 = std::max(dA, dB);
+                    if (d2 < bestDistSq) {
+                        bestDistSq = d2;
+                        bestK = k;
+                    }
+                }
+                if (bestK >= 0) {
+                    cp.normalImpulse = ws->impulses[bestK].normalImpulse;
+                    cp.tangentImpulse1 = ws->impulses[bestK].tangentImpulse1;
+                    cp.tangentImpulse2 = ws->impulses[bestK].tangentImpulse2;
+                    wsUsed[bestK] = true;
+                    ptMatched[i] = true;
                 }
             }
         }

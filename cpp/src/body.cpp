@@ -283,11 +283,15 @@ void Body::recomputeMassProperties() {
         if (!fix || fix->isSensor()) continue;
         MassData3D md = fix->getMassData();
         totalMass += md.mass;
-        // Parallel axis theorem diagonal approximation for starter scaffold
-        Vec3 lp = fix->getLocalPosition();
-        totalInertia.x += md.inertiaDiag.x + md.mass * (lp.y * lp.y + lp.z * lp.z);
-        totalInertia.y += md.inertiaDiag.y + md.mass * (lp.x * lp.x + lp.z * lp.z);
-        totalInertia.z += md.inertiaDiag.z + md.mass * (lp.x * lp.x + lp.y * lp.y);
+        // Rotate fixture COM inertia tensor by fixture localOrientation, then apply parallel-axis theorem
+        // from the fixture's body-local center of mass to the body origin.
+        const Quat localQ = fix->getLocalOrientation();
+        const Mat3 R = Mat3::fromQuat(localQ);
+        const SymMat3 rotI = R.transformSymMat3(md.inertiaCom);
+        const Vec3 p = fix->getLocalPosition() + localQ.rotate(md.center);
+        totalInertia.x += rotI.xx + md.mass * (p.y * p.y + p.z * p.z);
+        totalInertia.y += rotI.yy + md.mass * (p.x * p.x + p.z * p.z);
+        totalInertia.z += rotI.zz + md.mass * (p.x * p.x + p.y * p.y);
     }
 
     bool fixedMass = (world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)] & HAS_FIXED_MASS) != 0;
