@@ -398,9 +398,6 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
                std::fabs(ax[2].dot(axis)) * h.z;
     };
 
-    // Prefer face axes slightly over edge-edge axes to avoid numerical chatter
-    constexpr float EDGE_BIAS = 1.02f;
-
     // Face axes of A (0..2)
     for (int i = 0; i < 3; ++i) {
         Vec3 axis = axA[i];
@@ -432,6 +429,7 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
     }
 
     // Edge-edge cross axes (6..14)
+    // Prefer face axes over edge-edge axes consistently for both positive and negative (speculative) pen
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) {
             Vec3 raw = axA[i].cross(axB[j]);
@@ -443,7 +441,8 @@ ManifoldResult collideBoxBox(const Fixture* fA, const FixtureTransform& tfA,
             float dist = std::fabs(toB.dot(axis));
             float pen = (rA + rB) - dist;
             if (pen < -margin) return res;
-            if (pen * EDGE_BIAS < bestPen) {
+            float biasedPen = pen + 0.002f + 0.02f * std::max(0.0f, pen);
+            if (biasedPen < bestPen) {
                 bestPen = pen;
                 bestCode = 6 + i * 3 + j;
                 bestAxis = (toB.dot(axis) >= 0.0f) ? axis : -axis;
@@ -561,29 +560,51 @@ ManifoldResult collideCylinderPlane(const Fixture* fCyl, const FixtureTransform&
     Vec3 planeN = getPlaneWorldNormal(fPlane, tfP);
     float r = fCyl->getRadius();
     float hh = fCyl->getHalfHeight();
-    Vec3 up = tfC.rot.rotate({0.0f, 1.0f, 0.0f});
-    Vec3 u = tfC.rot.rotate({1.0f, 0.0f, 0.0f});
-    Vec3 v = tfC.rot.rotate({0.0f, 0.0f, 1.0f});
+    Vec3 up = tfC.rot.rotate({0.0f, 1.0f, 0.0f}).normalized();
+    float dotUp = up.dot(planeN);
 
-    // Sample 8 rim points on both caps + deepest radial point
-    std::vector<RawContactPoint> candidates;
-    candidates.reserve(16);
-    constexpr float TWO_PI = 6.28318530718f;
-    for (int cap = 0; cap < 2; ++cap) {
-        Vec3 capCenter = tfC.pos + up * (cap == 0 ? -hh : hh);
-        for (int k = 0; k < 8; ++k) {
-            float ang = TWO_PI * static_cast<float>(k) / 8.0f;
-            Vec3 pt = capCenter + (u * std::cos(ang) + v * std::sin(ang)) * r;
+    // Project -planeN into the cylinder's radial plane (orthogonal to up)
+    Vec3 radial = -planeN + up * dotUp;
+    float radLenSq = radial.magnitudeSquared();
+
+    if (std::fabs(dotUp) > 0.995f) {
+        // Cap is nearly parallel to the plane: emit a balanced 4-point rim manifold on the facing cap
+        float capSign = (dotUp >= 0.0f) ? -1.0f : 1.0f;
+        Vec3 capCenter = tfC.pos + up * (capSign * hh);
+        Vec3 b1, b2;
+        if (radLenSq > 1e-10f) {
+            b1 = radial * (1.0f / std::sqrt(radLenSq));
+            b2 = up.cross(b1).normalized();
+        } else {
+            b1 = tfC.rot.rotate({1.0f, 0.0f, 0.0f});
+            b2 = tfC.rot.rotate({0.0f, 0.0f, 1.0f});
+        }
+        Vec3 offsets[4] = {b1 * r, b2 * r, -b1 * r, -b2 * r};
+        uint32_t capBase = (capSign < 0.0f) ? 300u : 304u;
+        for (int k = 0; k < 4; ++k) {
+            Vec3 pt = capCenter + offsets[k];
             float depth = -(pt - tfP.pos).dot(planeN);
             if (depth >= -margin) {
-                candidates.push_back({pt + planeN * (0.5f * depth), depth, static_cast<uint32_t>(300 + cap * 8 + k)});
+                addManifoldPoint(res, pt + planeN * (0.5f * depth), depth, capBase + static_cast<uint32_t>(k));
+            }
+        }
+    } else {
+        // Tilted or horizontal cylinder: exact deepest rim point on each cap along radialDir
+        Vec3 radialDir = radial * (1.0f / std::sqrt(radLenSq));
+        for (int cap = 0; cap < 2; ++cap) {
+            Vec3 capCenter = tfC.pos + up * (cap == 0 ? -hh : hh);
+            Vec3 pt = capCenter + radialDir * r;
+            float depth = -(pt - tfP.pos).dot(planeN);
+            if (depth >= -margin) {
+                addManifoldPoint(res, pt + planeN * (0.5f * depth), depth, 310u + static_cast<uint32_t>(cap));
             }
         }
     }
-    if (candidates.empty()) return res;
-    res.hit = true;
-    res.normal = -planeN;
-    reduceManifoldPoints(candidates, res.normal, res);
+
+    if (res.count > 0) {
+        res.hit = true;
+        res.normal = -planeN; // A (Cylinder) -> B (Plane)
+    }
     return res;
 }
 
@@ -636,6 +657,10 @@ struct ConvexSupport {
         Vec3 dir = tf.rot.inverseRotate(worldDir);
         Vec3 localPt{};
         switch (fixture->shape) {
+            case ObjectShape::POINT: {
+                localPt = {0.0f, 0.0f, 0.0f};
+                break;
+            }
             case ObjectShape::SPHERE: {
                 float len = dir.magnitude();
                 float r = fixture->getRadius();
@@ -785,7 +810,463 @@ bool updateSimplex(GjkSimplex& s, Vec3& dir) {
     return false;
 }
 
-bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& out, uint32_t baseId = 500u) {
+Vec3 closestPointOnTriangleSimplex(GjkSimplex& s, float w[4]) {
+    const MinkowskiVertex va = s.v[0];
+    const MinkowskiVertex vb = s.v[1];
+    const MinkowskiVertex vc = s.v[2];
+    const Vec3 a = va.p, b = vb.p, c = vc.p;
+    const Vec3 ab = b - a;
+    const Vec3 ac = c - a;
+    const Vec3 ap = -a;
+    const float d1 = ab.dot(ap);
+    const float d2 = ac.dot(ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) {
+        s.count = 1; s.v[0] = va; w[0] = 1.0f;
+        return a;
+    }
+
+    const Vec3 bp = -b;
+    const float d3 = ab.dot(bp);
+    const float d4 = ac.dot(bp);
+    if (d3 >= 0.0f && d4 <= d3) {
+        s.count = 1; s.v[0] = vb; w[0] = 1.0f;
+        return b;
+    }
+
+    const float vcDet = d1 * d4 - d3 * d2;
+    if (vcDet <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        float t = d1 / (d1 - d3);
+        s.count = 2; s.v[0] = va; s.v[1] = vb;
+        w[0] = 1.0f - t; w[1] = t;
+        return a + ab * t;
+    }
+
+    const Vec3 cp = -c;
+    const float d5 = ab.dot(cp);
+    const float d6 = ac.dot(cp);
+    if (d6 >= 0.0f && d5 <= d6) {
+        s.count = 1; s.v[0] = vc; w[0] = 1.0f;
+        return c;
+    }
+
+    const float vbDet = d5 * d2 - d1 * d6;
+    if (vbDet <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        float t = d2 / (d2 - d6);
+        s.count = 2; s.v[0] = va; s.v[1] = vc;
+        w[0] = 1.0f - t; w[1] = t;
+        return a + ac * t;
+    }
+
+    const float vaDet = d3 * d6 - d5 * d4;
+    if (vaDet <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
+        float t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        s.count = 2; s.v[0] = vb; s.v[1] = vc;
+        w[0] = 1.0f - t; w[1] = t;
+        return b + (c - b) * t;
+    }
+
+    const float denom = 1.0f / (vaDet + vbDet + vcDet);
+    const float bw = vbDet * denom;
+    const float cw = vcDet * denom;
+    const float aw = 1.0f - bw - cw;
+    s.count = 3; s.v[0] = va; s.v[1] = vb; s.v[2] = vc;
+    w[0] = aw; w[1] = bw; w[2] = cw;
+    return a * aw + b * bw + c * cw;
+}
+
+Vec3 closestPointOnSimplex(GjkSimplex& s, float w[4]) {
+    if (s.count == 1) {
+        w[0] = 1.0f;
+        return s.v[0].p;
+    }
+    if (s.count == 2) {
+        const Vec3 a = s.v[0].p;
+        const Vec3 b = s.v[1].p;
+        const Vec3 ab = b - a;
+        const float lenSq = ab.magnitudeSquared();
+        if (lenSq < 1e-12f) {
+            s.count = 1;
+            w[0] = 1.0f;
+            return a;
+        }
+        float t = (-a).dot(ab) / lenSq;
+        if (t <= 0.0f) {
+            s.count = 1;
+            w[0] = 1.0f;
+            return a;
+        }
+        if (t >= 1.0f) {
+            s.v[0] = s.v[1];
+            s.count = 1;
+            w[0] = 1.0f;
+            return b;
+        }
+        w[0] = 1.0f - t;
+        w[1] = t;
+        return a + ab * t;
+    }
+    if (s.count == 3) {
+        return closestPointOnTriangleSimplex(s, w);
+    }
+    // Tetrahedron (count == 4): check origin against each outward-facing triangle
+    static const int faceIdx[4][4] = {
+        {0, 1, 2, 3},
+        {0, 2, 3, 1},
+        {0, 3, 1, 2},
+        {1, 3, 2, 0}
+    };
+    bool outsideAny = false;
+    float bestDistSq = std::numeric_limits<float>::infinity();
+    Vec3 bestPt{};
+    GjkSimplex bestSimplex;
+    float bestW[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+
+    for (int f = 0; f < 4; ++f) {
+        int i0 = faceIdx[f][0], i1 = faceIdx[f][1], i2 = faceIdx[f][2], iOpp = faceIdx[f][3];
+        Vec3 n = (s.v[i1].p - s.v[i0].p).cross(s.v[i2].p - s.v[i0].p);
+        if (n.dot(s.v[iOpp].p - s.v[i0].p) > 0.0f) n = -n;
+        if (n.dot(-s.v[i0].p) > 0.0f) {
+            outsideAny = true;
+            GjkSimplex tri;
+            tri.count = 3;
+            tri.v[0] = s.v[i0];
+            tri.v[1] = s.v[i1];
+            tri.v[2] = s.v[i2];
+            float tw[4] = {};
+            Vec3 q = closestPointOnTriangleSimplex(tri, tw);
+            float d2 = q.magnitudeSquared();
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                bestPt = q;
+                bestSimplex = tri;
+                for (int k = 0; k < 4; ++k) bestW[k] = tw[k];
+            }
+        }
+    }
+    if (!outsideAny) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    s = bestSimplex;
+    for (int k = 0; k < 4; ++k) w[k] = bestW[k];
+    return bestPt;
+}
+
+bool runGjkDistance(const ConvexSupport& a, const ConvexSupport& b,
+                    const MinkowskiVertex& seed, float margin,
+                    Vec3& outNormalAB, Vec3& outContactPt, float& outDepth) {
+    GjkSimplex simplex;
+    simplex.count = 1;
+    simplex.v[0] = seed;
+    float w[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    Vec3 q = seed.p;
+
+    for (int iter = 0; iter < 32; ++iter) {
+        q = closestPointOnSimplex(simplex, w);
+        float distSq = q.magnitudeSquared();
+        if (distSq < 1e-12f) return false;
+        float dist = std::sqrt(distSq);
+
+        Vec3 searchDir = -q;
+        MinkowskiVertex next = minkowskiSupport(a, b, searchDir);
+
+        // Lower bound on separating distance along q / dist: if > margin, separated beyond speculative margin
+        if (next.p.dot(q) > margin * dist) {
+            return false;
+        }
+
+        bool duplicate = false;
+        for (int i = 0; i < simplex.count; ++i) {
+            if ((next.p - simplex.v[i].p).magnitudeSquared() < 1e-10f) {
+                duplicate = true;
+                break;
+            }
+        }
+        float progress = (next.p - q).dot(searchDir);
+        if (duplicate || progress <= 1e-5f * distSq + 1e-7f) {
+            break;
+        }
+
+        if (simplex.count < 4) {
+            simplex.v[simplex.count++] = next;
+        } else {
+            break;
+        }
+    }
+
+    float distSq = q.magnitudeSquared();
+    if (distSq < 1e-12f) return false;
+    float dist = std::sqrt(distSq);
+    if (dist > margin) return false;
+
+    Vec3 ptA{}, ptB{};
+    for (int i = 0; i < simplex.count; ++i) {
+        ptA += simplex.v[i].pA * w[i];
+        ptB += simplex.v[i].pB * w[i];
+    }
+    // q = ptA - ptB; unit normal A -> B is (ptB - ptA) / dist = -q / dist
+    outNormalAB = (-q) * (1.0f / dist);
+    outContactPt = (ptA + ptB) * 0.5f;
+    outDepth = -dist;
+    return true;
+}
+
+void buildSupportFace(const ConvexSupport& s, const Vec3& worldDir,
+                      std::vector<ClipVertex>& outPoly,
+                      Vec3& outFaceNormal, uint32_t& outFaceId) {
+    outPoly.clear();
+    outFaceNormal = worldDir;
+    outFaceId = 0u;
+
+    if (s.isTriangle) {
+        Vec3 n = (s.tri[1] - s.tri[0]).cross(s.tri[2] - s.tri[0]);
+        float nLen = n.magnitude();
+        if (nLen > 1e-6f) {
+            n *= (1.0f / nLen);
+            if (n.dot(worldDir) < 0.0f) {
+                n = -n;
+                outPoly.push_back({s.tri[0], 0u});
+                outPoly.push_back({s.tri[2], 2u});
+                outPoly.push_back({s.tri[1], 1u});
+            } else {
+                outPoly.push_back({s.tri[0], 0u});
+                outPoly.push_back({s.tri[1], 1u});
+                outPoly.push_back({s.tri[2], 2u});
+            }
+            outFaceNormal = n;
+            outFaceId = 1u;
+        }
+        return;
+    }
+    if (!s.fixture) return;
+
+    Vec3 ld = s.tf.rot.inverseRotate(worldDir);
+    float ldLen = ld.magnitude();
+    if (ldLen > 1e-8f) ld *= (1.0f / ldLen);
+
+    switch (s.fixture->shape) {
+        case ObjectShape::BOX: {
+            Vec3 h = s.fixture->getHalfExtents();
+            Vec3 axes[3] = {matCol(s.tf.R, 0), matCol(s.tf.R, 1), matCol(s.tf.R, 2)};
+            int bestAxis = 0;
+            float maxDot = -std::numeric_limits<float>::infinity();
+            bool positive = true;
+            for (int i = 0; i < 3; ++i) {
+                float d = axes[i].dot(worldDir);
+                if (d > maxDot) { maxDot = d; bestAxis = i; positive = true; }
+                if (-d > maxDot) { maxDot = -d; bestAxis = i; positive = false; }
+            }
+            int uAxis = (bestAxis + 1) % 3;
+            int vAxis = (bestAxis + 2) % 3;
+            float sign = positive ? 1.0f : -1.0f;
+            outFaceId = static_cast<uint32_t>(bestAxis * 2 + (positive ? 0 : 1));
+            outFaceNormal = axes[bestAxis] * sign;
+            Vec3 fc = s.tf.pos + outFaceNormal * vecComp(h, bestAxis);
+            Vec3 u = axes[uAxis] * vecComp(h, uAxis);
+            Vec3 v = axes[vAxis] * vecComp(h, vAxis);
+            if (positive) {
+                outPoly.push_back({fc - u - v, (outFaceId << 4) | 0u});
+                outPoly.push_back({fc + u - v, (outFaceId << 4) | 1u});
+                outPoly.push_back({fc + u + v, (outFaceId << 4) | 2u});
+                outPoly.push_back({fc - u + v, (outFaceId << 4) | 3u});
+            } else {
+                outPoly.push_back({fc - u - v, (outFaceId << 4) | 0u});
+                outPoly.push_back({fc - u + v, (outFaceId << 4) | 3u});
+                outPoly.push_back({fc + u + v, (outFaceId << 4) | 2u});
+                outPoly.push_back({fc + u - v, (outFaceId << 4) | 1u});
+            }
+            break;
+        }
+        case ObjectShape::CYLINDER: {
+            float r = s.fixture->getRadius();
+            float hh = s.fixture->getHalfHeight();
+            if (std::fabs(ld.y) > 0.70710678f) {
+                float sign = ld.y >= 0.0f ? 1.0f : -1.0f;
+                outFaceNormal = s.tf.rot.rotate({0.0f, sign, 0.0f}).normalized();
+                outFaceId = (sign > 0.0f) ? 10u : 11u;
+                constexpr int N = 8;
+                constexpr float TWO_PI = 6.28318530718f;
+                outPoly.reserve(N);
+                for (int k = 0; k < N; ++k) {
+                    float a = (TWO_PI * static_cast<float>(k)) / static_cast<float>(N);
+                    Vec3 lp = (sign > 0.0f)
+                        ? Vec3{r * std::sin(a), hh, r * std::cos(a)}
+                        : Vec3{r * std::cos(a), -hh, r * std::sin(a)};
+                    outPoly.push_back({s.tf.pos + s.tf.rot.rotate(lp), (outFaceId << 4) | static_cast<uint32_t>(k)});
+                }
+            } else {
+                float radLen = std::sqrt(ld.x * ld.x + ld.z * ld.z);
+                float rx = (radLen > 1e-6f) ? (ld.x / radLen) : 1.0f;
+                float rz = (radLen > 1e-6f) ? (ld.z / radLen) : 0.0f;
+                outFaceNormal = s.tf.rot.rotate({rx, 0.0f, rz}).normalized();
+                outFaceId = 12u;
+                outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx, -hh, r * rz}), (outFaceId << 4) | 0u});
+                outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx,  hh, r * rz}), (outFaceId << 4) | 1u});
+            }
+            break;
+        }
+        case ObjectShape::CAPSULE: {
+            float r = s.fixture->getRadius();
+            float hh = s.fixture->getHalfHeight();
+            if (std::fabs(ld.y) <= 0.70710678f && hh > 1e-5f) {
+                float radLen = std::sqrt(ld.x * ld.x + ld.z * ld.z);
+                float rx = (radLen > 1e-6f) ? (ld.x / radLen) : 1.0f;
+                float rz = (radLen > 1e-6f) ? (ld.z / radLen) : 0.0f;
+                outFaceNormal = s.tf.rot.rotate({rx, 0.0f, rz}).normalized();
+                outFaceId = 13u;
+                outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx, -hh, r * rz}), (outFaceId << 4) | 0u});
+                outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx,  hh, r * rz}), (outFaceId << 4) | 1u});
+            }
+            break;
+        }
+        case ObjectShape::CONVEX_HULL: {
+            const auto* entry = s.fixture->world.shapePool.get(s.fixture->shapeHandle);
+            if (!entry || entry->kind != PooledShapeKind::CONVEX_HULL || entry->hull.vertices.empty()) break;
+            const auto& verts = entry->hull.vertices;
+            float maxDot = -std::numeric_limits<float>::infinity();
+            for (const auto& v : verts) {
+                maxDot = std::max(maxDot, v.dot(ld));
+            }
+            float tol = std::max(1e-3f, 2e-3f * entry->hull.boundingRadius);
+            struct FaceVert { Vec3 w; uint32_t idx; float u, v; };
+            std::vector<FaceVert> coplanar;
+            for (size_t i = 0; i < verts.size(); ++i) {
+                if (verts[i].dot(ld) >= maxDot - tol) {
+                    coplanar.push_back({s.tf.pos + s.tf.rot.rotate(verts[i]), static_cast<uint32_t>(i), 0.0f, 0.0f});
+                }
+            }
+            if (coplanar.size() == 2) {
+                outFaceId = 20u + (coplanar[0].idx & 0xFu);
+                outPoly.push_back({coplanar[0].w, coplanar[0].idx});
+                outPoly.push_back({coplanar[1].w, coplanar[1].idx});
+            } else if (coplanar.size() >= 3) {
+                Vec3 ref = (std::fabs(worldDir.x) < 0.8f) ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f};
+                Vec3 t1 = ref.cross(worldDir).normalized();
+                Vec3 t2 = worldDir.cross(t1).normalized();
+                Vec3 centroid{};
+                for (const auto& fv : coplanar) centroid += fv.w;
+                centroid *= (1.0f / static_cast<float>(coplanar.size()));
+                for (auto& fv : coplanar) {
+                    Vec3 rel = fv.w - centroid;
+                    fv.u = rel.dot(t1);
+                    fv.v = rel.dot(t2);
+                }
+                std::sort(coplanar.begin(), coplanar.end(), [](const FaceVert& p, const FaceVert& q) {
+                    if (std::fabs(p.u - q.u) > 1e-5f) return p.u < q.u;
+                    return p.v < q.v;
+                });
+                auto cross2D = [](const FaceVert& o, const FaceVert& p, const FaceVert& q) {
+                    return (p.u - o.u) * (q.v - o.v) - (p.v - o.v) * (q.u - o.u);
+                };
+                std::vector<FaceVert> hull2d;
+                hull2d.reserve(coplanar.size() * 2);
+                for (const auto& pt : coplanar) {
+                    while (hull2d.size() >= 2 && cross2D(hull2d[hull2d.size() - 2], hull2d.back(), pt) <= 1e-6f) {
+                        hull2d.pop_back();
+                    }
+                    hull2d.push_back(pt);
+                }
+                size_t lowerSize = hull2d.size();
+                for (int i = static_cast<int>(coplanar.size()) - 2; i >= 0; --i) {
+                    while (hull2d.size() > lowerSize && cross2D(hull2d[hull2d.size() - 2], hull2d.back(), coplanar[i]) <= 1e-6f) {
+                        hull2d.pop_back();
+                    }
+                    hull2d.push_back(coplanar[i]);
+                }
+                if (hull2d.size() > 1) hull2d.pop_back();
+                if (hull2d.size() >= 3) {
+                    Vec3 fn = (hull2d[1].w - hull2d[0].w).cross(hull2d[2].w - hull2d[0].w);
+                    float fnLen = fn.magnitude();
+                    if (fnLen > 1e-6f) {
+                        fn *= (1.0f / fnLen);
+                        if (fn.dot(worldDir) < 0.0f) fn = -fn;
+                        outFaceNormal = fn;
+                    }
+                    uint32_t fHash = 0u;
+                    for (const auto& hv : hull2d) {
+                        fHash ^= (hv.idx + 1u);
+                        outPoly.push_back({hv.w, hv.idx});
+                    }
+                    outFaceId = 30u + (fHash & 0x3Fu);
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void buildClippedManifold(const ConvexSupport& a, const ConvexSupport& b,
+                          const Vec3& normalAB, float depth, const Vec3& fallbackPt,
+                          float margin, uint32_t baseId, ManifoldResult& out) {
+    out = ManifoldResult{};
+    std::vector<ClipVertex> polyA, polyB;
+    Vec3 faceNormalA = normalAB, faceNormalB = -normalAB;
+    uint32_t faceIdA = 0u, faceIdB = 0u;
+    buildSupportFace(a, normalAB, polyA, faceNormalA, faceIdA);
+    buildSupportFace(b, -normalAB, polyB, faceNormalB, faceIdB);
+
+    bool clipped = false;
+    if ((polyA.size() >= 3 && polyB.size() >= 2) || (polyB.size() >= 3 && polyA.size() >= 2)) {
+        bool refIsA = false;
+        if (polyA.size() >= 3 && polyB.size() >= 3) {
+            refIsA = std::fabs(faceNormalA.dot(normalAB)) >= std::fabs(faceNormalB.dot(normalAB));
+        } else {
+            refIsA = (polyA.size() >= 3);
+        }
+
+        const std::vector<ClipVertex>& refPoly = refIsA ? polyA : polyB;
+        const Vec3& refNormal = refIsA ? faceNormalA : faceNormalB;
+        const uint32_t refFaceId = refIsA ? faceIdA : faceIdB;
+        std::vector<ClipVertex> incPoly = refIsA ? polyB : polyA;
+
+        // For speculative (separated) contacts, only clip when the reference face is closely aligned
+        // with the separating normal so tilted faces cannot produce spurious positive depths.
+        const bool isSpeculative = (depth < 0.0f);
+        if (!isSpeculative || std::fabs(refNormal.dot(normalAB)) > 0.995f) {
+            const size_t refN = refPoly.size();
+            for (size_t i = 0; i < refN && !incPoly.empty(); ++i) {
+                const Vec3& e0 = refPoly[i].pos;
+                const Vec3& e1 = refPoly[(i + 1) % refN].pos;
+                Vec3 sideNormal = (e1 - e0).cross(refNormal);
+                float snLen = sideNormal.magnitude();
+                if (snLen < 1e-6f) continue;
+                sideNormal *= (1.0f / snLen);
+                float sideOffset = sideNormal.dot(e0);
+                incPoly = clipPolygonAgainstPlane(incPoly, sideNormal, sideOffset, static_cast<uint32_t>(i + 1));
+            }
+
+            float refOffset = refNormal.dot(refPoly[0].pos);
+            std::vector<RawContactPoint> candidates;
+            candidates.reserve(incPoly.size());
+            const float minKeepDepth = isSpeculative ? -(margin + 1e-4f) : -1e-4f;
+            for (const auto& cv : incPoly) {
+                float pen = refOffset - refNormal.dot(cv.pos);
+                if (pen >= minKeepDepth) {
+                    float d = isSpeculative ? std::min(pen, depth) : std::max(0.0f, pen);
+                    Vec3 pos = cv.pos + refNormal * (0.5f * d);
+                    uint32_t cid = ((baseId & 0xFFFFu) << 16) | ((refFaceId & 0xFFu) << 8) | (cv.id & 0xFFu);
+                    candidates.push_back({pos, d, cid});
+                }
+            }
+            if (!candidates.empty()) {
+                out.hit = true;
+                out.normal = normalAB;
+                reduceManifoldPoints(candidates, normalAB, out);
+                clipped = (out.count > 0);
+            }
+        }
+    }
+
+    if (!clipped) {
+        out.hit = true;
+        out.normal = normalAB;
+        addManifoldPoint(out, fallbackPt, depth, baseId);
+    }
+}
+
+bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& out,
+               uint32_t baseId = 500u, float margin = 0.0f) {
     Vec3 dir = b.center() - a.center();
     if (dir.magnitudeSquared() < 1e-10f) dir = {1.0f, 0.0f, 0.0f};
 
@@ -795,9 +1276,25 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
     if (dir.magnitudeSquared() < 1e-12f) dir = {0.0f, 1.0f, 0.0f};
 
     bool hit = false;
+    MinkowskiVertex lastSup = simplex.v[0];
     for (int iter = 0; iter < 32; ++iter) {
         MinkowskiVertex sup = minkowskiSupport(a, b, dir);
-        if (sup.p.dot(dir) < 0.0f) return false; // Separated
+        lastSup = sup;
+        float supDot = sup.p.dot(dir);
+        if (supDot < 0.0f) {
+            if (margin <= 0.0f) return false;
+            // Fast lower-bound distance reject: dist >= -supDot / |dir|
+            float dirLen = dir.magnitude();
+            if (-supDot > margin * dirLen) return false;
+
+            Vec3 specNormalAB{}, specContactPt{};
+            float specDepth = 0.0f;
+            if (!runGjkDistance(a, b, sup, margin, specNormalAB, specContactPt, specDepth)) {
+                return false;
+            }
+            buildClippedManifold(a, b, specNormalAB, specDepth, specContactPt, margin, baseId, out);
+            return true;
+        }
         simplex.pushFront(sup);
         if (updateSimplex(simplex, dir)) {
             hit = true;
@@ -808,23 +1305,50 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
             break;
         }
     }
-    if (!hit) return false;
+    if (!hit) {
+        if (margin > 0.0f) {
+            Vec3 specNormalAB{}, specContactPt{};
+            float specDepth = 0.0f;
+            if (runGjkDistance(a, b, lastSup, margin, specNormalAB, specContactPt, specDepth)) {
+                buildClippedManifold(a, b, specNormalAB, specDepth, specContactPt, margin, baseId, out);
+                return true;
+            }
+        }
+        return false;
+    }
 
-    // Ensure full 4-vertex tetrahedron before EPA
+    // Ensure full non-degenerate 4-vertex tetrahedron before EPA
     static const Vec3 fallbackDirs[6] = {
         {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
     };
-    for (int k = 0; simplex.count < 4 && k < 6; ++k) {
-        MinkowskiVertex mv = minkowskiSupport(a, b, fallbackDirs[k]);
-        bool dup = false;
+    auto tryAddVertex = [&](const MinkowskiVertex& mv) -> bool {
         for (int j = 0; j < simplex.count; ++j) {
-            if ((mv.p - simplex.v[j].p).magnitudeSquared() < 1e-8f) { dup = true; break; }
+            if ((mv.p - simplex.v[j].p).magnitudeSquared() < 1e-8f) return false;
         }
-        if (!dup) simplex.v[simplex.count++] = mv;
+        if (simplex.count == 2) {
+            Vec3 e = simplex.v[1].p - simplex.v[0].p;
+            if (e.cross(mv.p - simplex.v[0].p).magnitudeSquared() < 1e-10f) return false;
+        } else if (simplex.count == 3) {
+            Vec3 n = (simplex.v[1].p - simplex.v[0].p).cross(simplex.v[2].p - simplex.v[0].p);
+            if (std::fabs(n.dot(mv.p - simplex.v[0].p)) < 1e-8f) return false;
+        }
+        simplex.v[simplex.count++] = mv;
+        return true;
+    };
+    if (simplex.count == 3) {
+        Vec3 triN = (simplex.v[1].p - simplex.v[0].p).cross(simplex.v[2].p - simplex.v[0].p);
+        if (triN.magnitudeSquared() > 1e-12f) {
+            if (!tryAddVertex(minkowskiSupport(a, b, triN))) {
+                tryAddVertex(minkowskiSupport(a, b, -triN));
+            }
+        }
+    }
+    for (int k = 0; simplex.count < 4 && k < 6; ++k) {
+        tryAddVertex(minkowskiSupport(a, b, fallbackDirs[k]));
     }
     if (simplex.count < 4) return false;
 
-    // EPA expanding polytope
+    // EPA expanding polytope on M = A - B (minkowskiSupport(a, b, dir) = pA(dir) - pB(-dir))
     std::vector<MinkowskiVertex> verts(simplex.v, simplex.v + 4);
     struct EpaFace {
         int i0, i1, i2;
@@ -859,16 +1383,21 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
     }
     if (faces.empty()) return false;
 
-    int bestFace = 0;
-    for (int iter = 0; iter < 32; ++iter) {
-        bestFace = 0;
+    auto findClosestFace = [&]() -> int {
+        int best = 0;
         float minDist = faces[0].dist;
         for (int i = 1; i < static_cast<int>(faces.size()); ++i) {
             if (faces[i].dist < minDist) {
                 minDist = faces[i].dist;
-                bestFace = i;
+                best = i;
             }
         }
+        return best;
+    };
+
+    for (int iter = 0; iter < 32; ++iter) {
+        int bestFace = findClosestFace();
+        float minDist = faces[bestFace].dist;
 
         Vec3 searchDir = faces[bestFace].normal;
         MinkowskiVertex sup = minkowskiSupport(a, b, searchDir);
@@ -914,9 +1443,11 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
         faces = std::move(remaining);
     }
 
-    const EpaFace& bf = faces[bestFace];
+    const int finalBest = findClosestFace();
+    const EpaFace& bf = faces[finalBest];
     float depth = bf.dist;
-    if (depth < 0.0f) return false;
+    if (depth < -1e-5f) return false;
+    if (depth < 0.0f) depth = 0.0f;
 
     // Barycentric coordinates of origin projected onto best face
     Vec3 p0 = verts[bf.i0].p, p1 = verts[bf.i1].p, p2 = verts[bf.i2].p;
@@ -938,277 +1469,318 @@ bool runGjkEpa(const ConvexSupport& a, const ConvexSupport& b, ManifoldResult& o
     Vec3 ptB = verts[bf.i0].pB * w0 + verts[bf.i1].pB * w1 + verts[bf.i2].pB * w2;
     Vec3 contactPt = (ptA + ptB) * 0.5f;
 
-    // EPA normal on Minkowski difference (A - B) points outward from origin toward A - B,
-    // which is the direction to push A away from B, i.e., B -> A; flip to A -> B.
-    Vec3 normalAB = bf.normal;
-    if (normalAB.dot(b.center() - a.center()) < 0.0f) {
-        normalAB = -normalAB;
-    }
-
-    auto buildSupportFace = [](const ConvexSupport& s, const Vec3& worldDir,
-                               std::vector<ClipVertex>& outPoly,
-                               Vec3& outFaceNormal, uint32_t& outFaceId) {
-        outPoly.clear();
-        outFaceNormal = worldDir;
-        outFaceId = 0u;
-
-        if (s.isTriangle) {
-            Vec3 n = (s.tri[1] - s.tri[0]).cross(s.tri[2] - s.tri[0]);
-            float nLen = n.magnitude();
-            if (nLen > 1e-6f) {
-                n *= (1.0f / nLen);
-                if (n.dot(worldDir) < 0.0f) {
-                    n = -n;
-                    outPoly.push_back({s.tri[0], 0u});
-                    outPoly.push_back({s.tri[2], 2u});
-                    outPoly.push_back({s.tri[1], 1u});
-                } else {
-                    outPoly.push_back({s.tri[0], 0u});
-                    outPoly.push_back({s.tri[1], 1u});
-                    outPoly.push_back({s.tri[2], 2u});
-                }
-                outFaceNormal = n;
-                outFaceId = 1u;
-            }
-            return;
-        }
-        if (!s.fixture) return;
-
-        Vec3 ld = s.tf.rot.inverseRotate(worldDir);
-        float ldLen = ld.magnitude();
-        if (ldLen > 1e-8f) ld *= (1.0f / ldLen);
-
-        switch (s.fixture->shape) {
-            case ObjectShape::BOX: {
-                Vec3 h = s.fixture->getHalfExtents();
-                Vec3 axes[3] = {matCol(s.tf.R, 0), matCol(s.tf.R, 1), matCol(s.tf.R, 2)};
-                int bestAxis = 0;
-                float maxDot = -std::numeric_limits<float>::infinity();
-                bool positive = true;
-                for (int i = 0; i < 3; ++i) {
-                    float d = axes[i].dot(worldDir);
-                    if (d > maxDot) { maxDot = d; bestAxis = i; positive = true; }
-                    if (-d > maxDot) { maxDot = -d; bestAxis = i; positive = false; }
-                }
-                int uAxis = (bestAxis + 1) % 3;
-                int vAxis = (bestAxis + 2) % 3;
-                float sign = positive ? 1.0f : -1.0f;
-                outFaceId = static_cast<uint32_t>(bestAxis * 2 + (positive ? 0 : 1));
-                outFaceNormal = axes[bestAxis] * sign;
-                Vec3 fc = s.tf.pos + outFaceNormal * vecComp(h, bestAxis);
-                Vec3 u = axes[uAxis] * vecComp(h, uAxis);
-                Vec3 v = axes[vAxis] * vecComp(h, vAxis);
-                if (positive) {
-                    outPoly.push_back({fc - u - v, (outFaceId << 4) | 0u});
-                    outPoly.push_back({fc + u - v, (outFaceId << 4) | 1u});
-                    outPoly.push_back({fc + u + v, (outFaceId << 4) | 2u});
-                    outPoly.push_back({fc - u + v, (outFaceId << 4) | 3u});
-                } else {
-                    outPoly.push_back({fc - u - v, (outFaceId << 4) | 0u});
-                    outPoly.push_back({fc - u + v, (outFaceId << 4) | 3u});
-                    outPoly.push_back({fc + u + v, (outFaceId << 4) | 2u});
-                    outPoly.push_back({fc + u - v, (outFaceId << 4) | 1u});
-                }
-                break;
-            }
-            case ObjectShape::CYLINDER: {
-                float r = s.fixture->getRadius();
-                float hh = s.fixture->getHalfHeight();
-                if (std::fabs(ld.y) > 0.70710678f) {
-                    float sign = ld.y >= 0.0f ? 1.0f : -1.0f;
-                    outFaceNormal = s.tf.rot.rotate({0.0f, sign, 0.0f}).normalized();
-                    outFaceId = (sign > 0.0f) ? 10u : 11u;
-                    constexpr int N = 8;
-                    constexpr float TWO_PI = 6.28318530718f;
-                    outPoly.reserve(N);
-                    for (int k = 0; k < N; ++k) {
-                        float a = (TWO_PI * static_cast<float>(k)) / static_cast<float>(N);
-                        Vec3 lp = (sign > 0.0f)
-                            ? Vec3{r * std::sin(a), hh, r * std::cos(a)}
-                            : Vec3{r * std::cos(a), -hh, r * std::sin(a)};
-                        outPoly.push_back({s.tf.pos + s.tf.rot.rotate(lp), (outFaceId << 4) | static_cast<uint32_t>(k)});
-                    }
-                } else {
-                    float radLen = std::sqrt(ld.x * ld.x + ld.z * ld.z);
-                    float rx = (radLen > 1e-6f) ? (ld.x / radLen) : 1.0f;
-                    float rz = (radLen > 1e-6f) ? (ld.z / radLen) : 0.0f;
-                    outFaceNormal = s.tf.rot.rotate({rx, 0.0f, rz}).normalized();
-                    outFaceId = 12u;
-                    outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx, -hh, r * rz}), (outFaceId << 4) | 0u});
-                    outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx,  hh, r * rz}), (outFaceId << 4) | 1u});
-                }
-                break;
-            }
-            case ObjectShape::CAPSULE: {
-                float r = s.fixture->getRadius();
-                float hh = s.fixture->getHalfHeight();
-                if (std::fabs(ld.y) <= 0.70710678f && hh > 1e-5f) {
-                    float radLen = std::sqrt(ld.x * ld.x + ld.z * ld.z);
-                    float rx = (radLen > 1e-6f) ? (ld.x / radLen) : 1.0f;
-                    float rz = (radLen > 1e-6f) ? (ld.z / radLen) : 0.0f;
-                    outFaceNormal = s.tf.rot.rotate({rx, 0.0f, rz}).normalized();
-                    outFaceId = 13u;
-                    outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx, -hh, r * rz}), (outFaceId << 4) | 0u});
-                    outPoly.push_back({s.tf.pos + s.tf.rot.rotate({r * rx,  hh, r * rz}), (outFaceId << 4) | 1u});
-                }
-                break;
-            }
-            case ObjectShape::CONVEX_HULL: {
-                const auto* entry = s.fixture->world.shapePool.get(s.fixture->shapeHandle);
-                if (!entry || entry->kind != PooledShapeKind::CONVEX_HULL || entry->hull.vertices.empty()) break;
-                const auto& verts = entry->hull.vertices;
-                float maxDot = -std::numeric_limits<float>::infinity();
-                for (const auto& v : verts) {
-                    maxDot = std::max(maxDot, v.dot(ld));
-                }
-                float tol = std::max(1e-3f, 2e-3f * entry->hull.boundingRadius);
-                struct FaceVert { Vec3 w; uint32_t idx; float u, v; };
-                std::vector<FaceVert> coplanar;
-                for (size_t i = 0; i < verts.size(); ++i) {
-                    if (verts[i].dot(ld) >= maxDot - tol) {
-                        coplanar.push_back({s.tf.pos + s.tf.rot.rotate(verts[i]), static_cast<uint32_t>(i), 0.0f, 0.0f});
-                    }
-                }
-                if (coplanar.size() == 2) {
-                    outFaceId = 20u + (coplanar[0].idx & 0xFu);
-                    outPoly.push_back({coplanar[0].w, coplanar[0].idx});
-                    outPoly.push_back({coplanar[1].w, coplanar[1].idx});
-                } else if (coplanar.size() >= 3) {
-                    // Build tangent frame (t1, t2) with t1 x t2 == worldDir
-                    Vec3 ref = (std::fabs(worldDir.x) < 0.8f) ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f};
-                    Vec3 t1 = ref.cross(worldDir).normalized();
-                    Vec3 t2 = worldDir.cross(t1).normalized();
-                    Vec3 centroid{};
-                    for (const auto& fv : coplanar) centroid += fv.w;
-                    centroid *= (1.0f / static_cast<float>(coplanar.size()));
-                    for (auto& fv : coplanar) {
-                        Vec3 rel = fv.w - centroid;
-                        fv.u = rel.dot(t1);
-                        fv.v = rel.dot(t2);
-                    }
-                    // 2D Andrew's monotone chain convex hull in (u, v) -> CCW when viewed from +worldDir
-                    std::sort(coplanar.begin(), coplanar.end(), [](const FaceVert& p, const FaceVert& q) {
-                        if (std::fabs(p.u - q.u) > 1e-5f) return p.u < q.u;
-                        return p.v < q.v;
-                    });
-                    auto cross2D = [](const FaceVert& o, const FaceVert& p, const FaceVert& q) {
-                        return (p.u - o.u) * (q.v - o.v) - (p.v - o.v) * (q.u - o.u);
-                    };
-                    std::vector<FaceVert> hull2d;
-                    hull2d.reserve(coplanar.size() * 2);
-                    for (const auto& pt : coplanar) {
-                        while (hull2d.size() >= 2 && cross2D(hull2d[hull2d.size() - 2], hull2d.back(), pt) <= 1e-6f) {
-                            hull2d.pop_back();
-                        }
-                        hull2d.push_back(pt);
-                    }
-                    size_t lowerSize = hull2d.size();
-                    for (int i = static_cast<int>(coplanar.size()) - 2; i >= 0; --i) {
-                        while (hull2d.size() > lowerSize && cross2D(hull2d[hull2d.size() - 2], hull2d.back(), coplanar[i]) <= 1e-6f) {
-                            hull2d.pop_back();
-                        }
-                        hull2d.push_back(coplanar[i]);
-                    }
-                    if (hull2d.size() > 1) hull2d.pop_back();
-                    if (hull2d.size() >= 3) {
-                        Vec3 fn = (hull2d[1].w - hull2d[0].w).cross(hull2d[2].w - hull2d[0].w);
-                        float fnLen = fn.magnitude();
-                        if (fnLen > 1e-6f) {
-                            fn *= (1.0f / fnLen);
-                            if (fn.dot(worldDir) < 0.0f) fn = -fn;
-                            outFaceNormal = fn;
-                        }
-                        uint32_t fHash = 0u;
-                        for (const auto& hv : hull2d) {
-                            fHash ^= (hv.idx + 1u);
-                            outPoly.push_back({hv.w, hv.idx});
-                        }
-                        outFaceId = 30u + (fHash & 0x3Fu);
-                    }
-                }
-                break;
-            }
-            default:
-                break;
-        }
-    };
-
-    std::vector<ClipVertex> polyA, polyB;
-    Vec3 faceNormalA = normalAB, faceNormalB = -normalAB;
-    uint32_t faceIdA = 0u, faceIdB = 0u;
-    buildSupportFace(a, normalAB, polyA, faceNormalA, faceIdA);
-    buildSupportFace(b, -normalAB, polyB, faceNormalB, faceIdB);
-
-    bool clipped = false;
-    if ((polyA.size() >= 3 && polyB.size() >= 2) || (polyB.size() >= 3 && polyA.size() >= 2)) {
-        bool refIsA = false;
-        if (polyA.size() >= 3 && polyB.size() >= 3) {
-            refIsA = std::fabs(faceNormalA.dot(normalAB)) >= std::fabs(faceNormalB.dot(normalAB));
-        } else {
-            refIsA = (polyA.size() >= 3);
-        }
-
-        const std::vector<ClipVertex>& refPoly = refIsA ? polyA : polyB;
-        const Vec3& refNormal = refIsA ? faceNormalA : faceNormalB;
-        const uint32_t refFaceId = refIsA ? faceIdA : faceIdB;
-        std::vector<ClipVertex> incPoly = refIsA ? polyB : polyA;
-
-        const size_t refN = refPoly.size();
-        for (size_t i = 0; i < refN && !incPoly.empty(); ++i) {
-            const Vec3& e0 = refPoly[i].pos;
-            const Vec3& e1 = refPoly[(i + 1) % refN].pos;
-            Vec3 sideNormal = (e1 - e0).cross(refNormal);
-            float snLen = sideNormal.magnitude();
-            if (snLen < 1e-6f) continue;
-            sideNormal *= (1.0f / snLen);
-            float sideOffset = sideNormal.dot(e0);
-            incPoly = clipPolygonAgainstPlane(incPoly, sideNormal, sideOffset, static_cast<uint32_t>(i + 1));
-        }
-
-        float refOffset = refNormal.dot(refPoly[0].pos);
-        std::vector<RawContactPoint> candidates;
-        candidates.reserve(incPoly.size());
-        for (const auto& cv : incPoly) {
-            float pen = refOffset - refNormal.dot(cv.pos);
-            if (pen >= -1e-4f) {
-                float d = std::max(0.0f, pen);
-                Vec3 pos = cv.pos + refNormal * (0.5f * d);
-                uint32_t cid = ((baseId & 0xFFu) << 16) | ((refFaceId & 0xFFu) << 8) | (cv.id & 0xFFu);
-                candidates.push_back({pos, d, cid});
-            }
-        }
-        if (!candidates.empty()) {
-            out.hit = true;
-            out.normal = normalAB;
-            reduceManifoldPoints(candidates, normalAB, out);
-            clipped = (out.count > 0);
-        }
-    }
-
-    if (!clipped) {
-        out.hit = true;
-        out.normal = normalAB;
-        addManifoldPoint(out, contactPt, depth, baseId);
-    }
+    // Exact EPA sign derivation on M = A - B (minkowskiSupport = pA(dir) - pB(-dir)):
+    // Closest boundary point on M to origin is q = pA* - pB* = +depth * bf.normal.
+    // Separating A and B ((pA* + dA) - (pB* + dB) = 0) requires dB - dA = +depth * bf.normal,
+    // i.e. move A by -bf.normal and B by +bf.normal.
+    // ContactConstraint::solvePosition applies posA -= normal * ... and posB += normal * ...,
+    // so normalAB = bf.normal directly (never flip based on center-to-center vector).
+    const Vec3 normalAB = bf.normal;
+    buildClippedManifold(a, b, normalAB, depth, contactPt, margin, baseId, out);
     return true;
 }
 
-// --- 8. Static Midphase BVH / Grid for TriangleMesh & Heightfield ---
+// --- 8. Analytical POINT Narrowphase (A = POINT, B = Other Shape) ---
+Vec3 closestPointOnTri3D(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+    Vec3 ab = b - a, ac = c - a, ap = p - a;
+    float d1 = ab.dot(ap), d2 = ac.dot(ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) return a;
+    Vec3 bp = p - b;
+    float d3 = ab.dot(bp), d4 = ac.dot(bp);
+    if (d3 >= 0.0f && d4 <= d3) return b;
+    float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        return a + ab * (d1 / (d1 - d3));
+    }
+    Vec3 cp = p - c;
+    float d5 = ab.dot(cp), d6 = ac.dot(cp);
+    if (d6 >= 0.0f && d5 <= d6) return c;
+    float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        return a + ac * (d2 / (d2 - d6));
+    }
+    float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    float denom = 1.0f / (va + vb + vc);
+    return a + ab * (vb * denom) + ac * (vc * denom);
+}
+
+ManifoldResult collidePointShape(const Fixture* fPoint, const FixtureTransform& tfPt,
+                                 const Fixture* fOther, const FixtureTransform& tfOther,
+                                 float margin) {
+    (void)fPoint;
+    ManifoldResult res;
+    const Vec3 p = tfPt.pos;
+
+    switch (fOther->shape) {
+        case ObjectShape::PLANE: {
+            Vec3 planeN = getPlaneWorldNormal(fOther, tfOther);
+            float dist = (p - tfOther.pos).dot(planeN);
+            float depth = -dist;
+            if (depth < -margin) return res;
+            res.hit = true;
+            res.normal = -planeN; // A (Point) -> B (Plane)
+            addManifoldPoint(res, p + planeN * (0.5f * depth), depth, 800u);
+            return res;
+        }
+        case ObjectShape::SPHERE: {
+            float r = fOther->getRadius();
+            Vec3 d = tfOther.pos - p; // A -> B
+            float distSq = d.magnitudeSquared();
+            float maxDist = r + margin;
+            if (distSq > maxDist * maxDist) return res;
+            float dist = std::sqrt(distSq);
+            Vec3 n = (dist > 1e-6f) ? (d * (1.0f / dist)) : Vec3{0.0f, 1.0f, 0.0f};
+            float depth = r - dist;
+            res.hit = true;
+            res.normal = n;
+            addManifoldPoint(res, p - n * (0.5f * depth), depth, 801u);
+            return res;
+        }
+        case ObjectShape::BOX: {
+            Vec3 h = fOther->getHalfExtents();
+            Vec3 lp = tfOther.rot.inverseRotate(p - tfOther.pos);
+            Vec3 clamped{
+                std::clamp(lp.x, -h.x, h.x),
+                std::clamp(lp.y, -h.y, h.y),
+                std::clamp(lp.z, -h.z, h.z)
+            };
+            Vec3 diff = lp - clamped;
+            float distSq = diff.magnitudeSquared();
+            if (distSq > 1e-12f) {
+                if (distSq > margin * margin) return res;
+                float dist = std::sqrt(distSq);
+                Vec3 localOutN = diff * (1.0f / dist);
+                Vec3 worldN = tfOther.rot.rotate(-localOutN); // A -> B
+                Vec3 worldClosest = tfOther.pos + tfOther.rot.rotate(clamped);
+                res.hit = true;
+                res.normal = worldN;
+                addManifoldPoint(res, (p + worldClosest) * 0.5f, -dist, 802u);
+                return res;
+            }
+            float dx = h.x - std::fabs(lp.x);
+            float dy = h.y - std::fabs(lp.y);
+            float dz = h.z - std::fabs(lp.z);
+            Vec3 localOutN{};
+            float facePen = dx;
+            uint32_t faceId = 810u;
+            if (dx <= dy && dx <= dz) {
+                localOutN = {lp.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f};
+                facePen = dx;
+                faceId = lp.x >= 0.0f ? 810u : 811u;
+            } else if (dy <= dz) {
+                localOutN = {0.0f, lp.y >= 0.0f ? 1.0f : -1.0f, 0.0f};
+                facePen = dy;
+                faceId = lp.y >= 0.0f ? 812u : 813u;
+            } else {
+                localOutN = {0.0f, 0.0f, lp.z >= 0.0f ? 1.0f : -1.0f};
+                facePen = dz;
+                faceId = lp.z >= 0.0f ? 814u : 815u;
+            }
+            Vec3 worldN = tfOther.rot.rotate(-localOutN); // A -> B
+            res.hit = true;
+            res.normal = worldN;
+            addManifoldPoint(res, p - worldN * (0.5f * facePen), facePen, faceId);
+            return res;
+        }
+        case ObjectShape::CAPSULE: {
+            float r = fOther->getRadius();
+            float hh = fOther->getHalfHeight();
+            Vec3 lp = tfOther.rot.inverseRotate(p - tfOther.pos);
+            Vec3 segPt{0.0f, std::clamp(lp.y, -hh, hh), 0.0f};
+            Vec3 diff = lp - segPt;
+            float distSq = diff.magnitudeSquared();
+            float maxDist = r + margin;
+            if (distSq > maxDist * maxDist) return res;
+            float dist = std::sqrt(distSq);
+            Vec3 localOutN = (dist > 1e-6f) ? (diff * (1.0f / dist)) : Vec3{1.0f, 0.0f, 0.0f};
+            Vec3 worldN = tfOther.rot.rotate(-localOutN); // A -> B
+            float depth = r - dist;
+            res.hit = true;
+            res.normal = worldN;
+            addManifoldPoint(res, p - worldN * (0.5f * depth), depth, 803u);
+            return res;
+        }
+        case ObjectShape::CYLINDER: {
+            float r = fOther->getRadius();
+            float hh = fOther->getHalfHeight();
+            Vec3 lp = tfOther.rot.inverseRotate(p - tfOther.pos);
+            float rad = std::sqrt(lp.x * lp.x + lp.z * lp.z);
+            if (std::fabs(lp.y) > hh || rad > r) {
+                float cy = std::clamp(lp.y, -hh, hh);
+                float scale = (rad > r && rad > 1e-8f) ? (r / rad) : 1.0f;
+                Vec3 clamped{lp.x * scale, cy, lp.z * scale};
+                Vec3 diff = lp - clamped;
+                float distSq = diff.magnitudeSquared();
+                if (distSq > margin * margin) return res;
+                float dist = std::sqrt(distSq);
+                Vec3 localOutN = (dist > 1e-6f) ? (diff * (1.0f / dist)) : Vec3{0.0f, 1.0f, 0.0f};
+                Vec3 worldN = tfOther.rot.rotate(-localOutN);
+                Vec3 worldClosest = tfOther.pos + tfOther.rot.rotate(clamped);
+                res.hit = true;
+                res.normal = worldN;
+                addManifoldPoint(res, (p + worldClosest) * 0.5f, -dist, 804u);
+                return res;
+            }
+            float dCap = hh - std::fabs(lp.y);
+            float dRad = r - rad;
+            Vec3 localOutN{};
+            float depth = 0.0f;
+            if (dCap <= dRad) {
+                localOutN = {0.0f, lp.y >= 0.0f ? 1.0f : -1.0f, 0.0f};
+                depth = dCap;
+            } else {
+                localOutN = (rad > 1e-6f) ? Vec3{lp.x / rad, 0.0f, lp.z / rad} : Vec3{1.0f, 0.0f, 0.0f};
+                depth = dRad;
+            }
+            Vec3 worldN = tfOther.rot.rotate(-localOutN);
+            res.hit = true;
+            res.normal = worldN;
+            addManifoldPoint(res, p - worldN * (0.5f * depth), depth, 805u);
+            return res;
+        }
+        case ObjectShape::CONVEX_HULL: {
+            const auto* entry = fOther->world.shapePool.get(fOther->shapeHandle);
+            if (!entry || entry->kind != PooledShapeKind::CONVEX_HULL || entry->hull.indices.size() < 3) return res;
+            const auto& hull = entry->hull;
+            Vec3 lp = tfOther.rot.inverseRotate(p - tfOther.pos);
+
+            float maxSd = -std::numeric_limits<float>::infinity();
+            Vec3 bestLocalN{0.0f, 1.0f, 0.0f};
+            for (size_t i = 0; i + 2 < hull.indices.size(); i += 3) {
+                const Vec3& v0 = hull.vertices[hull.indices[i]];
+                const Vec3& v1 = hull.vertices[hull.indices[i + 1]];
+                const Vec3& v2 = hull.vertices[hull.indices[i + 2]];
+                Vec3 n = (v1 - v0).cross(v2 - v0);
+                float nLen = n.magnitude();
+                if (nLen < 1e-8f) continue;
+                n *= (1.0f / nLen);
+                float sd = n.dot(lp - v0);
+                if (sd > maxSd) {
+                    maxSd = sd;
+                    bestLocalN = n;
+                }
+            }
+            if (maxSd <= 0.0f) {
+                float depth = -maxSd;
+                Vec3 worldN = tfOther.rot.rotate(-bestLocalN); // A -> B
+                res.hit = true;
+                res.normal = worldN;
+                addManifoldPoint(res, p - worldN * (0.5f * depth), depth, 806u);
+                return res;
+            }
+            if (maxSd > margin) return res;
+            float bestDistSq = margin * margin + 1.0f;
+            Vec3 bestClosest = lp;
+            for (size_t i = 0; i + 2 < hull.indices.size(); i += 3) {
+                Vec3 cp = closestPointOnTri3D(lp, hull.vertices[hull.indices[i]],
+                                              hull.vertices[hull.indices[i + 1]],
+                                              hull.vertices[hull.indices[i + 2]]);
+                float d2 = (lp - cp).magnitudeSquared();
+                if (d2 < bestDistSq) { bestDistSq = d2; bestClosest = cp; }
+            }
+            if (bestDistSq <= margin * margin && bestDistSq > 1e-12f) {
+                float dist = std::sqrt(bestDistSq);
+                Vec3 localOutN = (lp - bestClosest) * (1.0f / dist);
+                Vec3 worldN = tfOther.rot.rotate(-localOutN);
+                Vec3 worldClosest = tfOther.pos + tfOther.rot.rotate(bestClosest);
+                res.hit = true;
+                res.normal = worldN;
+                addManifoldPoint(res, (p + worldClosest) * 0.5f, -dist, 807u);
+            }
+            return res;
+        }
+        case ObjectShape::HEIGHTFIELD: {
+            const auto* entry = fOther->world.shapePool.get(fOther->shapeHandle);
+            if (!entry || entry->kind != PooledShapeKind::HEIGHTFIELD) return res;
+            const auto& hf = entry->heightfield;
+            if (hf.rows < 2 || hf.cols < 2 || static_cast<int>(hf.heights.size()) < hf.rows * hf.cols) return res;
+            Vec3 lp = tfOther.rot.inverseRotate(p - tfOther.pos);
+            float halfX = 0.5f * static_cast<float>(hf.cols - 1) * hf.cellSizeX;
+            float halfZ = 0.5f * static_cast<float>(hf.rows - 1) * hf.cellSizeZ;
+            if (lp.x < -halfX || lp.x > halfX || lp.z < -halfZ || lp.z > halfZ) return res;
+
+            float gx = (lp.x + halfX) / hf.cellSizeX;
+            float gz = (lp.z + halfZ) / hf.cellSizeZ;
+            int c = std::clamp(static_cast<int>(std::floor(gx)), 0, hf.cols - 2);
+            int r = std::clamp(static_cast<int>(std::floor(gz)), 0, hf.rows - 2);
+            float u = std::clamp(gx - static_cast<float>(c), 0.0f, 1.0f);
+            float v = std::clamp(gz - static_cast<float>(r), 0.0f, 1.0f);
+            Vec3 v00 = hf.sampleVertex(r, c);
+            Vec3 v10 = hf.sampleVertex(r, c + 1);
+            Vec3 v01 = hf.sampleVertex(r + 1, c);
+            Vec3 v11 = hf.sampleVertex(r + 1, c + 1);
+            Vec3 triN = (u + v <= 1.0f)
+                ? (v01 - v00).cross(v10 - v00).normalized()
+                : (v01 - v10).cross(v11 - v10).normalized();
+            Vec3 refV = (u + v <= 1.0f) ? v00 : v11;
+            float depth = -(lp - refV).dot(triN);
+            if (depth < -margin) return res;
+            Vec3 worldN = tfOther.rot.rotate(-triN); // A -> B
+            res.hit = true;
+            res.normal = worldN;
+            addManifoldPoint(res, p - worldN * (0.5f * depth), depth, 808u);
+            return res;
+        }
+        case ObjectShape::TRIANGLE_MESH: {
+            const auto* entry = fOther->world.shapePool.get(fOther->shapeHandle);
+            if (!entry || entry->kind != PooledShapeKind::TRIANGLE_MESH) return res;
+            const auto& mesh = entry->mesh;
+            Vec3 lp = tfOther.rot.inverseRotate(p - tfOther.pos);
+            float tol = std::max(margin, 1e-4f);
+            Aabb localQuery{{lp.x - tol, lp.y - tol, lp.z - tol}, {lp.x + tol, lp.y + tol, lp.z + tol}};
+            float bestDistSq = tol * tol + 1.0f;
+            Vec3 bestClosest = lp;
+            Vec3 bestTriN{0.0f, 1.0f, 0.0f};
+            bool found = false;
+            mesh.queryAabb(localQuery, [&](uint32_t tIdx) {
+                const Vec3& v0 = mesh.vertices[mesh.indices[tIdx * 3 + 0]];
+                const Vec3& v1 = mesh.vertices[mesh.indices[tIdx * 3 + 1]];
+                const Vec3& v2 = mesh.vertices[mesh.indices[tIdx * 3 + 2]];
+                Vec3 cp = closestPointOnTri3D(lp, v0, v1, v2);
+                float d2 = (lp - cp).magnitudeSquared();
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    bestClosest = cp;
+                    Vec3 tn = (v1 - v0).cross(v2 - v0);
+                    float tnLen = tn.magnitude();
+                    if (tnLen > 1e-8f) bestTriN = tn * (1.0f / tnLen);
+                    found = true;
+                }
+            });
+            if (!found || bestDistSq > margin * margin) return res;
+            float dist = std::sqrt(bestDistSq);
+            Vec3 localOutN = (dist > 1e-6f) ? ((lp - bestClosest) * (1.0f / dist)) : bestTriN;
+            Vec3 worldN = tfOther.rot.rotate(-localOutN);
+            Vec3 worldClosest = tfOther.pos + tfOther.rot.rotate(bestClosest);
+            res.hit = true;
+            res.normal = worldN;
+            addManifoldPoint(res, (p + worldClosest) * 0.5f, -dist, 809u);
+            return res;
+        }
+        default:
+            return res;
+    }
+}
+
+// --- 9. Static Midphase BVH / Grid for TriangleMesh & Heightfield (Multi-Manifold + Internal Edge Filtering) ---
 bool isConvexShape(ObjectShape s) {
     return s == ObjectShape::SPHERE || s == ObjectShape::BOX ||
            s == ObjectShape::CAPSULE || s == ObjectShape::CYLINDER ||
            s == ObjectShape::CONVEX_HULL;
 }
 
-ManifoldResult collideConvexWithTriangles(const Fixture* fConvex, const FixtureTransform& tfC,
-                                          const Fixture* fStatic, const FixtureTransform& tfS,
-                                          bool isHeightfield) {
-    ManifoldResult res;
+void collideConvexWithTriangles(const Fixture* fConvex, const FixtureTransform& tfC,
+                                const Fixture* fStatic, const FixtureTransform& tfS,
+                                bool isHeightfield, float margin,
+                                std::vector<ManifoldResult>& outManifolds) {
     const auto* entry = fStatic->world.shapePool.get(fStatic->shapeHandle);
-    if (!entry) return res;
+    if (!entry) return;
 
-    // Transform convex world AABB into static mesh/heightfield local space
-    Aabb wBox = fConvex->aabb;
+    // Transform convex world AABB (expanded by speculative margin) into static local space
+    Aabb wBox = fConvex->aabb.expanded(margin);
     Vec3 corners[8] = {
         {wBox.min.x, wBox.min.y, wBox.min.z}, {wBox.max.x, wBox.min.y, wBox.min.z},
         {wBox.min.x, wBox.max.y, wBox.min.z}, {wBox.max.x, wBox.max.y, wBox.min.z},
@@ -1228,11 +1800,16 @@ ManifoldResult collideConvexWithTriangles(const Fixture* fConvex, const FixtureT
     supA.tf = tfC;
     supA.isTriangle = false;
 
-    std::vector<RawContactPoint> candidates;
-    Vec3 bestNormal{};
-    float deepest = -1.0f;
+    const Vec3 hfWorldUp = tfS.rot.rotate({0.0f, 1.0f, 0.0f});
 
-    auto testTri = [&](const Vec3& lv0, const Vec3& lv1, const Vec3& lv2, uint32_t triId) {
+    struct NormalCluster {
+        Vec3 normal;
+        float deepest;
+        std::vector<RawContactPoint> points;
+    };
+    std::vector<NormalCluster> clusters;
+
+    auto testTri = [&](const Vec3& lv0, const Vec3& lv1, const Vec3& lv2, uint32_t triId, uint8_t internalEdgeMask) {
         Vec3 wv0 = tfS.pos + tfS.rot.rotate(lv0);
         Vec3 wv1 = tfS.pos + tfS.rot.rotate(lv1);
         Vec3 wv2 = tfS.pos + tfS.rot.rotate(lv2);
@@ -1242,6 +1819,15 @@ ManifoldResult collideConvexWithTriangles(const Fixture* fConvex, const FixtureT
         if (nLen < 1e-8f) return;
         triN *= (1.0f / nLen);
 
+        // Consistent outward face normal for the triangle
+        Vec3 faceN = triN;
+        if (isHeightfield) {
+            if (faceN.dot(hfWorldUp) < 0.0f) faceN = -faceN;
+        } else {
+            // Orient face normal toward the approaching convex body center so double-sided / CW sheets never invert
+            if ((tfC.pos - wv0).dot(faceN) < 0.0f) faceN = -faceN;
+        }
+
         ConvexSupport supB;
         supB.isTriangle = true;
         supB.tri[0] = wv0;
@@ -1249,40 +1835,92 @@ ManifoldResult collideConvexWithTriangles(const Fixture* fConvex, const FixtureT
         supB.tri[2] = wv2;
 
         ManifoldResult triRes;
-        if (!runGjkEpa(supA, supB, triRes, 7000u + triId)) return;
+        if (!runGjkEpa(supA, supB, triRes, 7000u + triId, margin)) return;
 
-        // Enforce outward/upward triangle normal for heightfields to prevent backface snagging
-        if (isHeightfield && triN.dot(Vec3{0.0f, 1.0f, 0.0f}) < 0.0f) triN = -triN;
-        if (triRes.normal.dot(triN) > 0.0f) {
-            triRes.normal = -triN; // A (convex) -> B (static) should oppose triN
+        // Check for backface inversion or internal flat/concave seam snagging
+        const Vec3 pushDir = -triRes.normal; // Direction pushing convex A out of triangle B
+        bool snapToFaceNormal = (pushDir.dot(faceN) < 0.0f);
+
+        if (!snapToFaceNormal && internalEdgeMask != 0u && pushDir.dot(faceN) < 0.995f) {
+            const Vec3 tv[3] = {wv0, wv1, wv2};
+            for (int e = 0; e < 3; ++e) {
+                if ((internalEdgeMask & static_cast<uint8_t>(1u << e)) == 0u) continue;
+                const Vec3& ea = tv[e];
+                const Vec3& eb = tv[(e + 1) % 3];
+                const Vec3& eOpp = tv[(e + 2) % 3];
+                Vec3 edgeOut = (eb - ea).cross(faceN);
+                if (edgeOut.dot(eOpp - ea) > 0.0f) edgeOut = -edgeOut;
+                float eoLen = edgeOut.magnitude();
+                if (eoLen < 1e-8f) continue;
+                edgeOut *= (1.0f / eoLen);
+                if (pushDir.dot(edgeOut) > 1e-3f) {
+                    snapToFaceNormal = true;
+                    break;
+                }
+            }
         }
 
+        if (snapToFaceNormal) {
+            const Vec3 faceNormalAB = -faceN;
+            Vec3 pA = supA.support(faceNormalAB);
+            float planeDepth = (wv0 - pA).dot(faceN);
+            if (planeDepth < -margin) return;
+
+            Vec3 fallbackPt = (triRes.count > 0) ? triRes.points[0].point : pA;
+            float fallbackDepth = (triRes.count > 0)
+                ? std::min(planeDepth, triRes.points[0].depth)
+                : planeDepth;
+            if (fallbackDepth < -margin) return;
+            buildClippedManifold(supA, supB, faceNormalAB, fallbackDepth, fallbackPt, margin, 7000u + triId, triRes);
+        }
+
+        if (!triRes.hit || triRes.count == 0) return;
+
+        // Cluster contacts by normal similarity (dot > 0.95) so distinct planes (e.g. floor + wall) stay separate
+        int targetCluster = -1;
+        for (int ci = 0; ci < static_cast<int>(clusters.size()); ++ci) {
+            if (clusters[ci].normal.dot(triRes.normal) > 0.95f) {
+                targetCluster = ci;
+                break;
+            }
+        }
+        if (targetCluster < 0) {
+            targetCluster = static_cast<int>(clusters.size());
+            clusters.push_back({triRes.normal, -std::numeric_limits<float>::infinity(), {}});
+        }
+        NormalCluster& cl = clusters[targetCluster];
         for (int i = 0; i < triRes.count; ++i) {
-            candidates.push_back(triRes.points[i]);
-            if (triRes.points[i].depth > deepest) {
-                deepest = triRes.points[i].depth;
-                bestNormal = triRes.normal;
+            cl.points.push_back(triRes.points[i]);
+            if (triRes.points[i].depth > cl.deepest) {
+                cl.deepest = triRes.points[i].depth;
+                cl.normal = triRes.normal;
             }
         }
     };
 
     if (isHeightfield && entry->kind == PooledShapeKind::HEIGHTFIELD) {
-        entry->heightfield.queryAabbTriangles(localQuery, testTri);
+        entry->heightfield.queryAabbTrianglesWithEdges(localQuery, testTri);
     } else if (!isHeightfield && entry->kind == PooledShapeKind::TRIANGLE_MESH) {
         const auto& mesh = entry->mesh;
         mesh.queryAabb(localQuery, [&](uint32_t tIdx) {
             uint32_t i0 = mesh.indices[tIdx * 3 + 0];
             uint32_t i1 = mesh.indices[tIdx * 3 + 1];
             uint32_t i2 = mesh.indices[tIdx * 3 + 2];
-            testTri(mesh.vertices[i0], mesh.vertices[i1], mesh.vertices[i2], tIdx);
+            uint8_t mask = (tIdx < mesh.triInternalEdgeMask.size()) ? mesh.triInternalEdgeMask[tIdx] : 0u;
+            testTri(mesh.vertices[i0], mesh.vertices[i1], mesh.vertices[i2], tIdx, mask);
         });
     }
 
-    if (candidates.empty()) return res;
-    res.hit = true;
-    res.normal = bestNormal;
-    reduceManifoldPoints(candidates, res.normal, res);
-    return res;
+    for (const auto& cl : clusters) {
+        if (cl.points.empty()) continue;
+        ManifoldResult m;
+        m.hit = true;
+        m.normal = cl.normal;
+        reduceManifoldPoints(cl.points, m.normal, m);
+        if (m.count > 0) {
+            outManifolds.push_back(m);
+        }
+    }
 }
 
 } // namespace
@@ -1311,99 +1949,132 @@ bool CollisionSolver::solvePair(Fixture* fA, Fixture* fB, float dt, std::vector<
     ObjectShape sA = fA->shape;
     ObjectShape sB = fB->shape;
 
-    ManifoldResult manifold;
-    if (sA == ObjectShape::SPHERE && sB == ObjectShape::SPHERE) {
-        manifold = collideSphereSphere(fA, tfA, fB, tfB, margin);
+    std::vector<ManifoldResult> manifolds;
+    auto pushSingle = [&](const ManifoldResult& m) {
+        if (m.hit && m.count > 0) manifolds.push_back(m);
+    };
+
+    if (sA == ObjectShape::POINT && sB == ObjectShape::POINT) {
+        return false;
+    } else if (sA == ObjectShape::POINT) {
+        pushSingle(collidePointShape(fA, tfA, fB, tfB, margin));
+    } else if (sB == ObjectShape::POINT) {
+        ManifoldResult m = collidePointShape(fB, tfB, fA, tfA, margin);
+        flipManifold(m);
+        pushSingle(m);
+    } else if (sA == ObjectShape::SPHERE && sB == ObjectShape::SPHERE) {
+        pushSingle(collideSphereSphere(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::SPHERE && sB == ObjectShape::PLANE) {
-        manifold = collideSpherePlane(fA, tfA, fB, tfB, margin);
+        pushSingle(collideSpherePlane(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::PLANE && sB == ObjectShape::SPHERE) {
-        manifold = collideSpherePlane(fB, tfB, fA, tfA, margin);
-        flipManifold(manifold);
+        ManifoldResult m = collideSpherePlane(fB, tfB, fA, tfA, margin);
+        flipManifold(m);
+        pushSingle(m);
     } else if (sA == ObjectShape::SPHERE && sB == ObjectShape::BOX) {
-        manifold = collideSphereBox(fA, tfA, fB, tfB, margin);
+        pushSingle(collideSphereBox(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::BOX && sB == ObjectShape::SPHERE) {
-        manifold = collideSphereBox(fB, tfB, fA, tfA, margin);
-        flipManifold(manifold);
+        ManifoldResult m = collideSphereBox(fB, tfB, fA, tfA, margin);
+        flipManifold(m);
+        pushSingle(m);
     } else if (sA == ObjectShape::BOX && sB == ObjectShape::PLANE) {
-        manifold = collideBoxPlane(fA, tfA, fB, tfB, margin);
+        pushSingle(collideBoxPlane(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::PLANE && sB == ObjectShape::BOX) {
-        manifold = collideBoxPlane(fB, tfB, fA, tfA, margin);
-        flipManifold(manifold);
+        ManifoldResult m = collideBoxPlane(fB, tfB, fA, tfA, margin);
+        flipManifold(m);
+        pushSingle(m);
     } else if (sA == ObjectShape::BOX && sB == ObjectShape::BOX) {
-        manifold = collideBoxBox(fA, tfA, fB, tfB, margin);
+        pushSingle(collideBoxBox(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::CAPSULE && sB == ObjectShape::PLANE) {
-        manifold = collideCapsulePlane(fA, tfA, fB, tfB, margin);
+        pushSingle(collideCapsulePlane(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::PLANE && sB == ObjectShape::CAPSULE) {
-        manifold = collideCapsulePlane(fB, tfB, fA, tfA, margin);
-        flipManifold(manifold);
+        ManifoldResult m = collideCapsulePlane(fB, tfB, fA, tfA, margin);
+        flipManifold(m);
+        pushSingle(m);
     } else if (sA == ObjectShape::CYLINDER && sB == ObjectShape::PLANE) {
-        manifold = collideCylinderPlane(fA, tfA, fB, tfB, margin);
+        pushSingle(collideCylinderPlane(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::PLANE && sB == ObjectShape::CYLINDER) {
-        manifold = collideCylinderPlane(fB, tfB, fA, tfA, margin);
-        flipManifold(manifold);
+        ManifoldResult m = collideCylinderPlane(fB, tfB, fA, tfA, margin);
+        flipManifold(m);
+        pushSingle(m);
     } else if (sA == ObjectShape::CONVEX_HULL && sB == ObjectShape::PLANE) {
-        manifold = collideConvexHullPlane(fA, tfA, fB, tfB, margin);
+        pushSingle(collideConvexHullPlane(fA, tfA, fB, tfB, margin));
     } else if (sA == ObjectShape::PLANE && sB == ObjectShape::CONVEX_HULL) {
-        manifold = collideConvexHullPlane(fB, tfB, fA, tfA, margin);
-        flipManifold(manifold);
+        ManifoldResult m = collideConvexHullPlane(fB, tfB, fA, tfA, margin);
+        flipManifold(m);
+        pushSingle(m);
     } else if (isConvexShape(sA) && (sB == ObjectShape::TRIANGLE_MESH || sB == ObjectShape::HEIGHTFIELD)) {
-        manifold = collideConvexWithTriangles(fA, tfA, fB, tfB, sB == ObjectShape::HEIGHTFIELD);
+        collideConvexWithTriangles(fA, tfA, fB, tfB, sB == ObjectShape::HEIGHTFIELD, margin, manifolds);
     } else if ((sA == ObjectShape::TRIANGLE_MESH || sA == ObjectShape::HEIGHTFIELD) && isConvexShape(sB)) {
-        manifold = collideConvexWithTriangles(fB, tfB, fA, tfA, sA == ObjectShape::HEIGHTFIELD);
-        flipManifold(manifold);
+        collideConvexWithTriangles(fB, tfB, fA, tfA, sA == ObjectShape::HEIGHTFIELD, margin, manifolds);
+        for (auto& m : manifolds) flipManifold(m);
     } else if (isConvexShape(sA) && isConvexShape(sB)) {
         ConvexSupport supA{fA, tfA, false, {}};
         ConvexSupport supB{fB, tfB, false, {}};
-        runGjkEpa(supA, supB, manifold, 500u);
+        ManifoldResult m;
+        if (runGjkEpa(supA, supB, m, 500u, margin)) {
+            pushSingle(m);
+        }
     }
 
-    if (!manifold.hit || manifold.count == 0) return false;
+    if (manifolds.empty()) return false;
 
-    float maxDepth = -std::numeric_limits<float>::infinity();
-    for (int i = 0; i < manifold.count; ++i) {
-        maxDepth = std::max(maxDepth, manifold.points[i].depth);
+    bool anyPhysicallyOverlapping = false;
+    for (const auto& manifold : manifolds) {
+        for (int i = 0; i < manifold.count; ++i) {
+            if (manifold.points[i].depth >= 0.0f) {
+                anyPhysicallyOverlapping = true;
+                break;
+            }
+        }
+        if (anyPhysicallyOverlapping) break;
     }
 
-    const bool physicallyOverlapping = (maxDepth >= 0.0f);
     if (isSensorPair) {
-        return physicallyOverlapping;
+        return anyPhysicallyOverlapping;
     }
 
-    ContactConstraint cc;
-    cc.a = fA->body;
-    cc.b = fB->body;
-    cc.fA = fA;
-    cc.fB = fB;
-    cc.normal = manifold.normal;
-    cc.restitution = std::max(fA->getRestitution(), fB->getRestitution());
-    cc.staticFriction = std::sqrt(std::max(0.0f, fA->getStaticFriction() * fB->getStaticFriction()));
-    cc.kineticFriction = std::sqrt(std::max(0.0f, fA->getKineticFriction() * fB->getKineticFriction()));
-    cc.pointCount = manifold.count;
+    const float combinedRestitution = std::max(fA->getRestitution(), fB->getRestitution());
+    const float combinedStaticFriction = std::sqrt(std::max(0.0f, fA->getStaticFriction() * fB->getStaticFriction()));
+    const float combinedKineticFriction = std::sqrt(std::max(0.0f, fA->getKineticFriction() * fB->getKineticFriction()));
 
     // Warm-start lookup by canonical fixture ID pair + ContactID feature key
     auto wsIt = world.warmStartImpulses.find({fA->id, fB->id});
     const WarmStartData* ws = (wsIt != world.warmStartImpulses.end()) ? &wsIt->second : nullptr;
 
-    for (int i = 0; i < manifold.count; ++i) {
-        ContactPoint& cp = cc.points[i];
-        cp.point = manifold.points[i].point;
-        cp.depth = manifold.points[i].depth;
-        cp.localAnchorA = fA->body->worldToLocal(cp.point + cc.normal * (0.5f * cp.depth));
-        cp.localAnchorB = fB->body->worldToLocal(cp.point - cc.normal * (0.5f * cp.depth));
-        cp.id.key = manifold.points[i].id;
+    for (const auto& manifold : manifolds) {
+        ContactConstraint cc;
+        cc.a = fA->body;
+        cc.b = fB->body;
+        cc.fA = fA;
+        cc.fB = fB;
+        cc.normal = manifold.normal;
+        cc.restitution = combinedRestitution;
+        cc.staticFriction = combinedStaticFriction;
+        cc.kineticFriction = combinedKineticFriction;
+        cc.pointCount = manifold.count;
 
-        if (ws) {
-            for (int k = 0; k < ws->count; ++k) {
-                if (ws->impulses[k].id == cp.id) {
-                    cp.normalImpulse = ws->impulses[k].normalImpulse;
-                    cp.tangentImpulse1 = ws->impulses[k].tangentImpulse1;
-                    cp.tangentImpulse2 = ws->impulses[k].tangentImpulse2;
-                    break;
+        for (int i = 0; i < manifold.count; ++i) {
+            ContactPoint& cp = cc.points[i];
+            cp.point = manifold.points[i].point;
+            cp.depth = manifold.points[i].depth;
+            cp.localAnchorA = fA->body->worldToLocal(cp.point + cc.normal * (0.5f * cp.depth));
+            cp.localAnchorB = fB->body->worldToLocal(cp.point - cc.normal * (0.5f * cp.depth));
+            cp.id.key = manifold.points[i].id;
+
+            if (ws) {
+                for (int k = 0; k < ws->count; ++k) {
+                    if (ws->impulses[k].id == cp.id) {
+                        cp.normalImpulse = ws->impulses[k].normalImpulse;
+                        cp.tangentImpulse1 = ws->impulses[k].tangentImpulse1;
+                        cp.tangentImpulse2 = ws->impulses[k].tangentImpulse2;
+                        break;
+                    }
                 }
             }
         }
+
+        outContacts.push_back(cc);
     }
 
-    outContacts.push_back(cc);
-    return physicallyOverlapping;
+    return anyPhysicallyOverlapping;
 }

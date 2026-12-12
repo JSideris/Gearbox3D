@@ -216,6 +216,11 @@ MassData3D Fixture::getMassData() const {
     if (d <= 0.0f) return md;
 
     switch (shape) {
+        case ObjectShape::POINT: {
+            md.mass = d;
+            md.inertiaDiag = {0.0f, 0.0f, 0.0f};
+            break;
+        }
         case ObjectShape::SPHERE: {
             float r = getRadius();
             md.mass = (4.0f / 3.0f) * PI * r * r * r * d;
@@ -401,6 +406,9 @@ bool Fixture::testPoint(float x, float y, float z) const {
             };
             return local.dot(localN) <= 0.0f;
         }
+        case ObjectShape::POINT: {
+            return local.magnitudeSquared() <= 1e-12f;
+        }
         case ObjectShape::CONVEX_HULL: {
             const auto* entry = world.shapePool.get(shapeHandle);
             if (!entry || entry->kind != PooledShapeKind::CONVEX_HULL) return false;
@@ -412,14 +420,45 @@ bool Fixture::testPoint(float x, float y, float z) const {
                     const Vec3& v1 = hull.vertices[hull.indices[i + 1]];
                     const Vec3& v2 = hull.vertices[hull.indices[i + 2]];
                     Vec3 n = (v1 - v0).cross(v2 - v0);
-                    if (n.dot(local - v0) > 1e-4f) return false;
+                    float nLen = n.magnitude();
+                    if (nLen > 1e-8f && n.dot(local - v0) > 1e-4f * nLen) return false;
                 }
                 return true;
             }
-            return true;
+            return false;
+        }
+        case ObjectShape::TRIANGLE_MESH: {
+            return false;
+        }
+        case ObjectShape::HEIGHTFIELD: {
+            const auto* entry = world.shapePool.get(shapeHandle);
+            if (!entry || entry->kind != PooledShapeKind::HEIGHTFIELD) return false;
+            const auto& hf = entry->heightfield;
+            if (hf.rows < 2 || hf.cols < 2 || static_cast<int>(hf.heights.size()) < hf.rows * hf.cols) return false;
+            float halfX = 0.5f * static_cast<float>(hf.cols - 1) * hf.cellSizeX;
+            float halfZ = 0.5f * static_cast<float>(hf.rows - 1) * hf.cellSizeZ;
+            if (local.x < -halfX || local.x > halfX || local.z < -halfZ || local.z > halfZ) return false;
+
+            float gx = (local.x + halfX) / hf.cellSizeX;
+            float gz = (local.z + halfZ) / hf.cellSizeZ;
+            int c = std::clamp(static_cast<int>(std::floor(gx)), 0, hf.cols - 2);
+            int r = std::clamp(static_cast<int>(std::floor(gz)), 0, hf.rows - 2);
+            float u = std::clamp(gx - static_cast<float>(c), 0.0f, 1.0f);
+            float v = std::clamp(gz - static_cast<float>(r), 0.0f, 1.0f);
+
+            float h00 = hf.heights[r * hf.cols + c];
+            float h10 = hf.heights[r * hf.cols + (c + 1)];
+            float h01 = hf.heights[(r + 1) * hf.cols + c];
+            float h11 = hf.heights[(r + 1) * hf.cols + (c + 1)];
+
+            // Matches HeightfieldData::queryAabbTriangles diagonal (v01 - v10)
+            float surfY = (u + v <= 1.0f)
+                ? (h00 + u * (h10 - h00) + v * (h01 - h00))
+                : (h11 + (1.0f - u) * (h01 - h11) + (1.0f - v) * (h10 - h11));
+            return local.y <= surfY + 1e-5f;
         }
         default:
-            return true;
+            return false;
     }
 }
 

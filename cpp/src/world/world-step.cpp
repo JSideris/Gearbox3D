@@ -467,22 +467,33 @@ void World::_buildAndSolveIslands(float dt) {
     }
 
     // Store warm-start impulses & resolved impulse magnitudes sequentially (no lock contention)
+    // Reset per-pair counts first so multi-manifold pairs (e.g. floor + wall on one TriangleMesh)
+    // accumulate all manifold impulses instead of overwriting each other.
     for (size_t idx = 0; idx < islandCount; ++idx) {
         for (ContactConstraint* c : islandScratch[idx].contacts) {
             if (!c->fA || !c->fB) continue;
             std::pair<int, int> key{std::min(c->fA->id, c->fB->id), std::max(c->fA->id, c->fB->id)};
-            WarmStartData ws{};
-            ws.count = c->pointCount;
+            warmStartImpulses[key].count = 0;
+            resolvedImpulses[key] = 0.0f;
+        }
+    }
+    for (size_t idx = 0; idx < islandCount; ++idx) {
+        for (ContactConstraint* c : islandScratch[idx].contacts) {
+            if (!c->fA || !c->fB) continue;
+            std::pair<int, int> key{std::min(c->fA->id, c->fB->id), std::max(c->fA->id, c->fB->id)};
+            WarmStartData& ws = warmStartImpulses[key];
             float totalNormalImpulse = 0.0f;
             for (int i = 0; i < c->pointCount; ++i) {
-                ws.impulses[i].id = c->points[i].id;
-                ws.impulses[i].normalImpulse = c->points[i].normalImpulse;
-                ws.impulses[i].tangentImpulse1 = c->points[i].tangentImpulse1;
-                ws.impulses[i].tangentImpulse2 = c->points[i].tangentImpulse2;
+                if (ws.count < WarmStartData::MAX_STORED_IMPULSES) {
+                    ws.impulses[ws.count].id = c->points[i].id;
+                    ws.impulses[ws.count].normalImpulse = c->points[i].normalImpulse;
+                    ws.impulses[ws.count].tangentImpulse1 = c->points[i].tangentImpulse1;
+                    ws.impulses[ws.count].tangentImpulse2 = c->points[i].tangentImpulse2;
+                    ++ws.count;
+                }
                 totalNormalImpulse += c->points[i].normalImpulse;
             }
-            warmStartImpulses[key] = ws;
-            resolvedImpulses[key] = totalNormalImpulse;
+            resolvedImpulses[key] += totalNormalImpulse;
         }
     }
 

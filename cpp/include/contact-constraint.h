@@ -74,6 +74,7 @@ struct StoredImpulse {
 };
 
 struct WarmStartData {
-    StoredImpulse impulses[ContactConstraint::MAX_MANIFOLD_POINTS];
+    static constexpr int MAX_STORED_IMPULSES = 16;
+    StoredImpulse impulses[MAX_STORED_IMPULSES];
     int count = 0;
 };
