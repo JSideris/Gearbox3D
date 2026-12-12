@@ -125,47 +125,47 @@ export const HAS_AERODYNAMICS = 0x20;
 export const HAS_BUOYANCY = 0x40;
 
 export const EVENT_TYPES = {
-	COLLISION_START: 0,
-	COLLISION_END: 1,
-	SLEEP: 2,
-	WAKE: 3,
+  COLLISION_START: 0,
+  COLLISION_END: 1,
+  SLEEP: 2,
+  WAKE: 3,
 } as const;
 
 export const SHAPES = {
-	POINT: 0,
-	SPHERE: 1,
-	BOX: 2,
-	CAPSULE: 3,
-	CYLINDER: 4,
-	PLANE: 5,
-	CONVEX_HULL: 6,
-	TRIANGLE_MESH: 7,
-	HEIGHTFIELD: 8,
+  POINT: 0,
+  SPHERE: 1,
+  BOX: 2,
+  CAPSULE: 3,
+  CYLINDER: 4,
+  PLANE: 5,
+  CONVEX_HULL: 6,
+  TRIANGLE_MESH: 7,
+  HEIGHTFIELD: 8,
 } as const;
 
 export const BODY_TYPES = {
-	DYNAMIC_OBJECT: 0,
-	FIXED_OBJECT: 1,
-	KINEMATIC_OBJECT: 2,
+  DYNAMIC_OBJECT: 0,
+  FIXED_OBJECT: 1,
+  KINEMATIC_OBJECT: 2,
 } as const;
 
 export const FIXTURE_FLAGS = {
-	IS_SENSOR: 0x4,
-	WANTS_EVENTS: 0x8,
-	SENSOR_CONTACTS: 0x10,
+  IS_SENSOR: 0x4,
+  WANTS_EVENTS: 0x8,
+  SENSOR_CONTACTS: 0x10,
 } as const;
 
 export const QUERY_FLAGS = {
-	UNIQUE_BODIES: 0x1,
-	SKIP_SENSORS: 0x2,
-	RAY_ALL: 0x4,
+  UNIQUE_BODIES: 0x1,
+  SKIP_SENSORS: 0x2,
+  RAY_ALL: 0x4,
 } as const;
 
 export const JOINT_TYPES = {
-	HINGE: 1,
-	BALL_SOCKET: 2,
-	DISTANCE: 3,
-	SPRING: 4,
-	SLIDER: 5,
-	GEAR: 6,
+  HINGE: 1,
+  BALL_SOCKET: 2,
+  DISTANCE: 3,
+  SPRING: 4,
+  SLIDER: 5,
+  GEAR: 6,
 } as const;

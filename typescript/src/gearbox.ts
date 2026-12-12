@@ -1,11 +1,11 @@
 export { uniformAirProperties } from "./Aerodynamics.js";
 export type {
-	UniformAir,
-	AirGridOptions,
-	DragSurface3D,
-	PolarPoint3D,
-	LiftingSurface3D,
-	AerodynamicsOptions,
+  UniformAir,
+  AirGridOptions,
+  DragSurface3D,
+  PolarPoint3D,
+  LiftingSurface3D,
+  AerodynamicsOptions,
 } from "./Aerodynamics.js";
 export type { FlatWater, BuoyancyOptions, Submersion } from "./Buoyancy.js";
 export * from "./ForceField.js";

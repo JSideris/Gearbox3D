@@ -9,8 +9,8 @@
     body { background: #0d1117; color: #e6edf3; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
     #hud {
       position: fixed; top: 14px; left: 14px; z-index: 10;
-      background: rgba(22, 27, 34, 0.88); border: 1px solid #30363d;
-      border-radius: 10px; padding: 14px 16px; max-width: 320px;
+      background: rgba(22, 27, 34, 0.9); border: 1px solid #30363d;
+      border-radius: 10px; padding: 14px 16px; max-width: 360px;
       backdrop-filter: blur(8px);
     }
     h1 { font-size: 16px; margin-bottom: 6px; color: #58a6ff; }
@@ -22,127 +22,519 @@
     }
     button:hover { background: #30363d; }
     button.active { background: #1f6feb; border-color: #388bfd; }
-    #stats { font-family: ui-monospace, monospace; font-size: 11px; color: #79c0ff; margin-top: 6px; }
+    button.accent { background: #238636; border-color: #2ea043; }
+    button.accent:hover { background: #2ea043; }
+    button.warn { background: #9e6a03; border-color: #d29922; }
+    button.hidden { display: none; }
+    #stats, #energy {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: #79c0ff; margin-top: 6px; line-height: 1.45;
+    }
+    #energy { color: #7ee787; }
+    #hint { font-size: 11px; color: #6e7681; margin-top: 8px; }
   </style>
 </head>
 <body>
   <div id="hud">
     <h1>Gearbox3D Showcase</h1>
-    <p>WebAssembly SIMD + PGS/KRB 3D rigid-body engine with Three.js debug renderer.</p>
+    <p>WebAssembly SIMD + PGS/KRB 3D rigid-body engine with Three.js WebGPU/WebGL debug renderer.</p>
     <div class="row" id="scenes">
       <button data-scene="stack" class="active">Box Stack</button>
       <button data-scene="krb">KRB Bounce</button>
       <button data-scene="joints">Joints</button>
+      <button data-scene="terrain">Terrain &amp; Shapes</button>
       <button data-scene="buoyancy">Buoyancy</button>
-      <button data-scene="aero">Aero Wing</button>
+      <button data-scene="aero">Aero Glider</button>
     </div>
     <div class="row">
       <button id="toggle">Pause</button>
       <button id="reset">Reset</button>
+      <button id="dropSphere" class="accent">Drop Sphere</button>
+      <button id="krbToggle" class="active hidden">KRB: ON</button>
     </div>
     <div id="stats">Initializing WASM...</div>
+    <div id="energy" class="hidden"></div>
+    <div id="hint">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
   </div>
 
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
       }
     }
   </script>
   <script type="module">
     import * as THREE from "three";
-    import gearbox, { Gearbox3DDebugRenderer } from "../dist/js/gearbox.js";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import gearbox, {
+      Gearbox3DDebugRenderer,
+      BODY_INV_IX_OFFSET,
+      BODY_INV_IY_OFFSET,
+      BODY_INV_IZ_OFFSET,
+    } from "../dist/js/gearbox.js";
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0d1117);
-    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
-    camera.position.set(0, 6, 14);
-    camera.lookAt(0, 2, 0);
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 300);
+    camera.position.set(0, 7, 16);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    async function createRenderer() {
+      const params = new URLSearchParams(window.location.search);
+      if (navigator.gpu && params.get("renderer") !== "webgl") {
+        try {
+          const webgpuMod = await import("https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.webgpu.js");
+          if (webgpuMod?.WebGPURenderer) {
+            const gpuRenderer = new webgpuMod.WebGPURenderer({ antialias: true });
+            gpuRenderer.setSize(window.innerWidth, window.innerHeight);
+            gpuRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            await gpuRenderer.init();
+            return { renderer: gpuRenderer, backend: "WebGPU" };
+          }
+        } catch (_err) {
+          // Clean fallback to WebGLRenderer
+        }
+      }
+      const glRenderer = new THREE.WebGLRenderer({ antialias: true });
+      glRenderer.setSize(window.innerWidth, window.innerHeight);
+      glRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      return { renderer: glRenderer, backend: "WebGL" };
+    }
+
+    const { renderer, backend } = await createRenderer();
     document.body.appendChild(renderer.domElement);
 
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 3, 0);
+    controls.update();
+
     scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
-    dirLight.position.set(8, 16, 10);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+    dirLight.position.set(10, 18, 12);
     scene.add(dirLight);
-    scene.add(new THREE.GridHelper(30, 30, 0x30363d, 0x161b22));
+    const rimLight = new THREE.DirectionalLight(0x58a6ff, 0.35);
+    rimLight.position.set(-10, 8, -10);
+    scene.add(rimLight);
+    scene.add(new THREE.GridHelper(40, 40, 0x30363d, 0x161b22));
 
     await gearbox.init({ mode: "auto" });
     const world = gearbox.createWorld();
-    const debug = new Gearbox3DDebugRenderer(THREE, scene, world);
+    const debug = new Gearbox3DDebugRenderer(THREE, scene, world, {
+      showWater: true,
+      showJoints: true,
+    });
 
     let currentScene = "stack";
     let paused = false;
+    let krbEnabled = true;
+    let nextDynamicId = 1000;
+    const FIXED_DT = 1 / 60;
+    const GRAVITY = 9.81;
+
+    const dropSphereBtn = document.getElementById("dropSphere");
+    const krbToggleBtn = document.getElementById("krbToggle");
+    const energyEl = document.getElementById("energy");
+    const statsEl = document.getElementById("stats");
+
+    function quatFromAxisAngle(ax, ay, az, rad) {
+      const len = Math.hypot(ax, ay, az) || 1;
+      const half = rad * 0.5;
+      const s = Math.sin(half) / len;
+      return { x: ax * s, y: ay * s, z: az * s, w: Math.cos(half) };
+    }
+
+    function computeTotalEnergyJ() {
+      let total = 0;
+      const floats = world.bodyFloats;
+      world.iterateBodies((body) => {
+        if (body.type !== gearbox.bodyTypes.DYNAMIC_OBJECT || body.mass <= 0) return;
+        const m = body.mass;
+        const v2 = body.vx * body.vx + body.vy * body.vy + body.vz * body.vz;
+        const keLin = 0.5 * m * v2;
+        const pe = m * GRAVITY * body.y;
+
+        const wLocal = body.worldDirectionToLocal({ x: body.wx, y: body.wy, z: body.wz });
+        const invIx = floats.get(body.index, BODY_INV_IX_OFFSET);
+        const invIy = floats.get(body.index, BODY_INV_IY_OFFSET);
+        const invIz = floats.get(body.index, BODY_INV_IZ_OFFSET);
+        const Ix = invIx > 1e-8 ? 1 / invIx : 0;
+        const Iy = invIy > 1e-8 ? 1 / invIy : 0;
+        const Iz = invIz > 1e-8 ? 1 / invIz : 0;
+        const keRot = 0.5 * (Ix * wLocal.x * wLocal.x + Iy * wLocal.y * wLocal.y + Iz * wLocal.z * wLocal.z);
+
+        total += keLin + keRot + pe;
+      });
+      return total;
+    }
+
+    function updateSceneControls() {
+      dropSphereBtn.classList.toggle("hidden", currentScene !== "stack");
+      krbToggleBtn.classList.toggle("hidden", currentScene !== "krb");
+      energyEl.classList.toggle("hidden", currentScene !== "krb");
+      krbToggleBtn.textContent = krbEnabled ? "KRB: ON" : "KRB: OFF";
+      krbToggleBtn.classList.toggle("active", krbEnabled);
+      krbToggleBtn.classList.toggle("warn", !krbEnabled);
+    }
+
+    function setCamera(pos, target) {
+      camera.position.set(pos[0], pos[1], pos[2]);
+      controls.target.set(target[0], target[1], target[2]);
+      controls.update();
+    }
+
+    function createOctahedronVertices(scale = 0.75) {
+      return [
+        scale, 0, 0,
+        -scale, 0, 0,
+        0, scale, 0,
+        0, -scale, 0,
+        0, 0, scale,
+        0, 0, -scale,
+      ];
+    }
 
     function loadScene(name) {
       currentScene = name;
+      nextDynamicId = 1000;
       world.clear();
       world.clearWater();
+      world.setTimeStep(FIXED_DT);
       world.setAir({ density: 0, velocity: { x: 0, y: 0, z: 0 } });
-      world.setGravity(0, -9.81, 0);
-      world.setHasKrb(true);
+      world.setGravity(0, -GRAVITY, 0);
+      world.setHasKrb(name === "krb" ? krbEnabled : true);
+      updateSceneControls();
 
-      // Ground plane
-      world.createBody({
-        id: 1, type: gearbox.bodyTypes.FIXED_OBJECT,
-        x: 0, y: 0, z: 0, shape: gearbox.shapes.PLANE,
-        nx: 0, ny: 1, nz: 0, sFriction: 0.7, kFriction: 0.6, restitution: name === "krb" ? 1.0 : 0.1
-      });
+      if (name !== "terrain") {
+        world.createBody({
+          id: 1,
+          type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: 0, y: 0, z: 0,
+          shape: gearbox.shapes.PLANE,
+          nx: 0, ny: 1, nz: 0,
+          sFriction: name === "krb" ? 0.0 : 0.7,
+          kFriction: name === "krb" ? 0.0 : 0.6,
+          restitution: name === "krb" ? 1.0 : 0.1,
+        });
+      }
 
       if (name === "stack") {
-        for (let i = 0; i < 5; i++) {
+        setCamera([0, 6.5, 14], [0, 3.5, 0]);
+        for (let i = 0; i < 7; i++) {
           world.createBody({
-            id: 10 + i, x: 0, y: 0.5 + i * 1.01, z: 0,
-            shape: gearbox.shapes.BOX, width: 1, height: 1, depth: 1,
-            density: 1.0, restitution: 0.0, sFriction: 0.7, kFriction: 0.6
+            id: 10 + i,
+            x: 0,
+            y: 0.5 + i * 1.005,
+            z: 0,
+            shape: gearbox.shapes.BOX,
+            width: 1.0, height: 1.0, depth: 1.0,
+            density: 1.0,
+            restitution: 0.0,
+            sFriction: 0.7,
+            kFriction: 0.6,
           });
         }
       } else if (name === "krb") {
-        for (let i = 0; i < 3; i++) {
+        setCamera([0, 6.5, 15], [0, 3.0, 0]);
+        for (let i = 0; i < 2; i++) {
           world.createBody({
-            id: 10 + i, x: (i - 1) * 2.5, y: 5.0, z: 0,
-            shape: gearbox.shapes.SPHERE, radius: 0.5,
-            density: 1.0, restitution: 1.0, sFriction: 0.0, kFriction: 0.0, canSleep: false
+            id: 10 + i,
+            x: -3.5 + i * 2.2,
+            y: 5.0 + i * 0.8,
+            z: 0,
+            shape: gearbox.shapes.SPHERE,
+            radius: 0.55,
+            density: 1.0,
+            restitution: 1.0,
+            sFriction: 0.0,
+            kFriction: 0.0,
+            canSleep: false,
+          });
+        }
+        for (let i = 0; i < 2; i++) {
+          const tilt = quatFromAxisAngle(0.4, 0.2, 0.9, 0.45 + i * 0.3);
+          world.createBody({
+            id: 20 + i,
+            x: 1.5 + i * 2.4,
+            y: 4.8 + i * 0.6,
+            z: 0,
+            qx: tilt.x, qy: tilt.y, qz: tilt.z, qw: tilt.w,
+            shape: gearbox.shapes.BOX,
+            width: 1.4, height: 0.7, depth: 0.8,
+            density: 1.0,
+            restitution: 1.0,
+            sFriction: 0.0,
+            kFriction: 0.0,
+            canSleep: false,
           });
         }
       } else if (name === "joints") {
-        const anchor = world.createBody({
+        setCamera([0, 6.5, 17], [0, 4.0, 0]);
+
+        // 1. Pendulum (BallSocket + Distance)
+        const pAnchor = world.createBody({
           id: 10, type: gearbox.bodyTypes.FIXED_OBJECT,
-          x: 0, y: 6, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.25
+          x: -5.5, y: 7.0, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.22,
         });
-        const bob = world.createBody({
-          id: 11, x: 2.5, y: 6, z: 0,
-          shape: gearbox.shapes.SPHERE, radius: 0.45, density: 1.0, canSleep: false
+        const pBob = world.createBody({
+          id: 11, x: -3.2, y: 7.0, z: 0,
+          shape: gearbox.shapes.SPHERE, radius: 0.45, density: 1.2, canSleep: false,
         });
-        world.createDistanceJoint(anchor, bob, { id: 1, length: 2.5 });
-      } else if (name === "buoyancy") {
-        world.setWater({
-          surfacePoint: { x: 0, y: 2.0, z: 0 },
-          normal: { x: 0, y: 1, z: 0 },
-          density: 1000,
-          drag: true
+        world.createDistanceJoint(pAnchor, pBob, { id: 1, length: 2.3 });
+
+        // 2. Motorized Hinge + coupled GearJoint
+        const gAnchor1 = world.createBody({
+          id: 20, type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: -1.0, y: 4.5, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.2,
+        });
+        const gRotor1 = world.createBody({
+          id: 21, x: -1.0, y: 4.5, z: 0,
+          shape: gearbox.shapes.BOX, width: 2.0, height: 0.3, depth: 0.3,
+          density: 1.0, canSleep: false,
+        });
+        const hinge1 = world.createHingeJoint(gAnchor1, gRotor1, {
+          id: 2,
+          worldAnchor: { x: -1.0, y: 4.5, z: 0 },
+          worldAxis: { x: 0, y: 0, z: 1 },
+          enableMotor: true,
+          motorSpeed: 2.2,
+          maxMotorTorque: 40.0,
+        });
+
+        const gAnchor2 = world.createBody({
+          id: 22, type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: 1.6, y: 4.5, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.2,
+        });
+        const gRotor2 = world.createBody({
+          id: 23, x: 1.6, y: 4.5, z: 0,
+          shape: gearbox.shapes.BOX, width: 1.5, height: 0.3, depth: 0.3,
+          density: 1.0, canSleep: false,
+        });
+        const hinge2 = world.createHingeJoint(gAnchor2, gRotor2, {
+          id: 3,
+          worldAnchor: { x: 1.6, y: 4.5, z: 0 },
+          worldAxis: { x: 0, y: 0, z: 1 },
+        });
+        world.createGearJoint(hinge1, hinge2, { id: 4, ratio: 2.0 });
+
+        // 3. SliderJoint with limits
+        const sRail = world.createBody({
+          id: 30, type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: 5.0, y: 6.0, z: 0, shape: gearbox.shapes.BOX, width: 0.3, height: 0.3, depth: 0.3,
+        });
+        const sCar = world.createBody({
+          id: 31, x: 5.0, y: 6.0, z: 0, vx: 3.5,
+          shape: gearbox.shapes.BOX, width: 0.9, height: 0.6, depth: 0.6,
+          density: 1.0, canSleep: false,
+        });
+        world.createSliderJoint(sRail, sCar, {
+          id: 5,
+          worldAnchor: { x: 5.0, y: 6.0, z: 0 },
+          worldAxis: { x: 1, y: 0, z: 0 },
+          enableLimit: true,
+          lowerTranslation: -1.6,
+          upperTranslation: 1.6,
+        });
+
+        // 4. SpringJoint
+        const spAnchor = world.createBody({
+          id: 40, type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: 5.0, y: 3.5, z: 2.5, shape: gearbox.shapes.SPHERE, radius: 0.2,
+        });
+        const spMass = world.createBody({
+          id: 41, x: 5.0, y: 1.4, z: 2.5,
+          shape: gearbox.shapes.BOX, width: 0.7, height: 0.7, depth: 0.7,
+          density: 1.0, canSleep: false,
+        });
+        world.createSpringJoint(spAnchor, spMass, {
+          id: 6,
+          length: 1.4,
+          frequencyHz: 2.2,
+          dampingRatio: 0.25,
+        });
+      } else if (name === "terrain") {
+        setCamera([10, 9, 14], [0, 2.0, 0]);
+
+        // Sloped dish Heightfield terrain
+        const rows = 11, cols = 11, cellSize = 1.6;
+        const heights = [];
+        const halfR = (rows - 1) * 0.5;
+        const halfC = (cols - 1) * 0.5;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x = (c - halfC) * cellSize;
+            const z = (r - halfR) * cellSize;
+            const bowl = 0.035 * (x * x + z * z);
+            const wave = 0.35 * Math.sin(x * 0.45) * Math.cos(z * 0.45);
+            heights.push(bowl + wave);
+          }
+        }
+        const hfHandle = world.createHeightfieldShape(rows, cols, cellSize, cellSize, heights);
+        world.createBody({
+          id: 1,
+          type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: 0, y: 0, z: 0,
+          shape: gearbox.shapes.HEIGHTFIELD,
+          shapeHandle: hfHandle,
+          sFriction: 0.65,
+          kFriction: 0.5,
+          restitution: 0.2,
+        });
+
+        // Concave TriangleMesh V-trough perched above left side
+        const troughVerts = [
+          -4.5, 4.2, -1.5,  -4.5, 4.2, 1.5,
+          -2.5, 3.0, -1.5,  -2.5, 3.0, 1.5,
+          -0.8, 3.9, -1.5,  -0.8, 3.9, 1.5,
+        ];
+        const troughIdx = [
+          0, 1, 2,  2, 1, 3,
+          2, 3, 4,  4, 3, 5,
+        ];
+        const meshHandle = world.createTriangleMeshShape(troughVerts, troughIdx);
+        world.createBody({
+          id: 2,
+          type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: 0, y: 0, z: 0,
+          shape: gearbox.shapes.TRIANGLE_MESH,
+          shapeHandle: meshHandle,
+          sFriction: 0.5,
+          kFriction: 0.4,
+        });
+
+        // Capsule, Cylinder, and indexless ConvexHull (Octahedron) bodies
+        world.createBody({
+          id: 10, x: -2.8, y: 6.0, z: 0,
+          shape: gearbox.shapes.CAPSULE, radius: 0.4, halfHeight: 0.6,
+          density: 1.0, restitution: 0.3,
+        });
+        const cylTilt = quatFromAxisAngle(0, 0, 1, 0.5);
+        world.createBody({
+          id: 11, x: 2.2, y: 6.5, z: -1.0,
+          qx: cylTilt.x, qy: cylTilt.y, qz: cylTilt.z, qw: cylTilt.w,
+          shape: gearbox.shapes.CYLINDER, radius: 0.5, halfHeight: 0.7,
+          density: 1.0, restitution: 0.25,
         });
         for (let i = 0; i < 3; i++) {
-          const b = world.createBody({
-            id: 10 + i, x: (i - 1) * 2.5, y: 3.5, z: 0,
-            shape: i === 1 ? gearbox.shapes.SPHERE : gearbox.shapes.BOX,
-            width: 1, height: 1, depth: 1, radius: 0.6,
-            density: 400 + i * 150, canSleep: false
+          const hullH = world.createConvexHullShape(createOctahedronVertices(0.65));
+          const rot = quatFromAxisAngle(1, 0.5, 0.2, 0.4 + i * 0.7);
+          world.createBody({
+            id: 20 + i,
+            x: -1.0 + i * 2.1,
+            y: 7.5 + i * 1.2,
+            z: 1.4 - i * 0.8,
+            qx: rot.x, qy: rot.y, qz: rot.z, qw: rot.w,
+            shape: gearbox.shapes.CONVEX_HULL,
+            shapeHandle: hullH,
+            density: 1.0,
+            restitution: 0.25,
           });
-          b.setBuoyancy({ linearDrag: 2.0, angularDrag: 2.0 });
         }
-      } else if (name === "aero") {
-        world.setAir({ density: 1.225, velocity: { x: 0, y: 0, z: 0 } });
-        const b = world.createBody({
-          id: 10, x: -5, y: 4, z: 0, vx: 12,
-          shape: gearbox.shapes.BOX, width: 1.5, height: 0.15, depth: 2.0,
-          density: 1.0, canSleep: false
+      } else if (name === "buoyancy") {
+        setCamera([0, 6.0, 14], [0, 2.2, 0]);
+        world.setWater({
+          surfacePoint: { x: 0, y: 2.4, z: 0 },
+          normal: { x: 0, y: 1, z: 0 },
+          density: 1000,
+          drag: true,
         });
-        b.setAerodynamics({ cd: 0.4 });
+
+        // Floating Box, Sphere, Capsule
+        const box = world.createBody({
+          id: 10, x: -4.0, y: 3.8, z: 0,
+          shape: gearbox.shapes.BOX, width: 1.1, height: 1.1, depth: 1.1,
+          density: 450, canSleep: false,
+        });
+        box.setBuoyancy({ linearDrag: 2.2, angularDrag: 2.5 });
+
+        const sph = world.createBody({
+          id: 11, x: -1.4, y: 4.1, z: 0,
+          shape: gearbox.shapes.SPHERE, radius: 0.65,
+          density: 550, canSleep: false,
+        });
+        sph.setBuoyancy({ linearDrag: 2.0, angularDrag: 2.0 });
+
+        const capTilt = quatFromAxisAngle(0, 0, 1, 0.8);
+        const cap = world.createBody({
+          id: 12, x: 1.4, y: 3.6, z: 0,
+          qx: capTilt.x, qy: capTilt.y, qz: capTilt.z, qw: capTilt.w,
+          shape: gearbox.shapes.CAPSULE, radius: 0.4, halfHeight: 0.75,
+          density: 500, canSleep: false,
+        });
+        cap.setBuoyancy({ linearDrag: 2.2, angularDrag: 2.5 });
+
+        // Self-righting convex hull boat with dense ballast keel below
+        const hullH = world.createConvexHullShape(createOctahedronVertices(0.9));
+        const keelTilt = quatFromAxisAngle(0, 0, 1, Math.PI / 3);
+        const boat = world.createBody({
+          id: 13, x: 4.2, y: 2.6, z: 0,
+          qx: keelTilt.x, qy: keelTilt.y, qz: keelTilt.z, qw: keelTilt.w,
+          fixtures: [
+            { shape: gearbox.shapes.CONVEX_HULL, shapeHandle: hullH, density: 280 },
+            {
+              shape: gearbox.shapes.BOX,
+              localX: 0, localY: -0.95, localZ: 0,
+              width: 0.35, height: 0.35, depth: 0.35,
+              density: 6500,
+            },
+          ],
+          canSleep: false,
+        });
+        boat.setBuoyancy({ linearDrag: 2.8, angularDrag: 3.5 });
+      } else if (name === "aero") {
+        setCamera([2, 8.0, 20], [4, 5.0, 0]);
+        world.setAir({ density: 1.225, velocity: { x: 0, y: 0, z: 0 } });
+
+        const pitch = quatFromAxisAngle(0, 0, 1, 0.05);
+        const glider = world.createBody({
+          id: 10,
+          x: -10, y: 7.5, z: 0,
+          vx: 11.5, vy: 0, vz: 0,
+          qx: pitch.x, qy: pitch.y, qz: pitch.z, qw: pitch.w,
+          fixtures: [
+            // Fuselage
+            { shape: gearbox.shapes.BOX, localX: 0, localY: 0, localZ: 0, width: 2.6, height: 0.22, depth: 0.26, density: 4.0 },
+            // Main wing
+            { shape: gearbox.shapes.BOX, localX: 0.1, localY: 0.06, localZ: 0, width: 0.55, height: 0.06, depth: 3.6, density: 1.2 },
+            // Rear horizontal stabilizer tailplane
+            { shape: gearbox.shapes.BOX, localX: -1.15, localY: 0.08, localZ: 0, width: 0.32, height: 0.05, depth: 1.3, density: 1.0 },
+          ],
+          canSleep: false,
+        });
+
+        const wingPolar = [
+          { alpha: -0.35, cl: -0.9, cd: 0.14 },
+          { alpha: -0.15, cl: -0.5, cd: 0.04 },
+          { alpha: 0.0, cl: 0.25, cd: 0.022 },
+          { alpha: 0.14, cl: 1.05, cd: 0.045 },
+          { alpha: 0.28, cl: 1.25, cd: 0.11 },
+          { alpha: 0.5, cl: 0.65, cd: 0.35 },
+        ];
+        const tailPolar = [
+          { alpha: -0.35, cl: -1.0, cd: 0.12 },
+          { alpha: -0.15, cl: -0.65, cd: 0.035 },
+          { alpha: 0.0, cl: 0.0, cd: 0.02 },
+          { alpha: 0.15, cl: 0.65, cd: 0.035 },
+          { alpha: 0.35, cl: 1.0, cd: 0.12 },
+        ];
+
+        glider.setLiftingSurfaces([
+          {
+            localCenter: { x: 0.08, y: 0.06, z: 0 },
+            localChordAxis: { x: 1, y: 0, z: 0 },
+            localNormalAxis: { x: 0, y: 1, z: 0 },
+            area: 2.0,
+            polar: wingPolar,
+          },
+          {
+            localCenter: { x: -1.15, y: 0.08, z: 0 },
+            localChordAxis: { x: 1, y: 0, z: 0 },
+            localNormalAxis: { x: 0, y: 1, z: 0 },
+            area: 0.5,
+            polar: tailPolar,
+          },
+        ]);
       }
 
       debug.sync(1.0);
@@ -155,11 +547,34 @@
         loadScene(btn.dataset.scene);
       });
     });
+
     document.getElementById("toggle").addEventListener("click", (e) => {
       paused = !paused;
       e.target.textContent = paused ? "Resume" : "Pause";
     });
+
     document.getElementById("reset").addEventListener("click", () => loadScene(currentScene));
+
+    dropSphereBtn.addEventListener("click", () => {
+      world.createBody({
+        id: nextDynamicId++,
+        x: (Math.random() - 0.5) * 0.4,
+        y: 11.0,
+        z: (Math.random() - 0.5) * 0.4,
+        shape: gearbox.shapes.SPHERE,
+        radius: 0.6,
+        density: 2.5,
+        restitution: 0.2,
+        sFriction: 0.6,
+        kFriction: 0.5,
+      });
+    });
+
+    krbToggleBtn.addEventListener("click", () => {
+      krbEnabled = !krbEnabled;
+      world.setHasKrb(krbEnabled);
+      updateSceneControls();
+    });
 
     window.addEventListener("resize", () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -168,20 +583,39 @@
     });
 
     loadScene("stack");
-    const statsEl = document.getElementById("stats");
 
-    function animate() {
+    let lastTime = performance.now();
+    let accumulator = 0;
+    let lastStepMs = 0;
+
+    function animate(now) {
       requestAnimationFrame(animate);
+      const frameDt = Math.min(0.05, Math.max(0, (now - lastTime) * 0.001));
+      lastTime = now;
+
       if (!paused) {
-        const t0 = performance.now();
-        world.step();
-        const dtMs = (performance.now() - t0).toFixed(2);
-        statsEl.textContent = `Scene: ${currentScene} | Bodies: ${world.getBodyCount()} | Step: ${dtMs} ms`;
+        accumulator += frameDt;
+        let steps = 0;
+        while (accumulator >= FIXED_DT && steps < 4) {
+          const t0 = performance.now();
+          world.step();
+          lastStepMs = performance.now() - t0;
+          accumulator -= FIXED_DT;
+          steps++;
+        }
       }
-      debug.sync(1.0);
+
+      const alpha = paused ? 1.0 : Math.min(1.0, accumulator / FIXED_DT);
+      debug.sync(alpha);
+      controls.update();
       renderer.render(scene, camera);
+
+      statsEl.textContent = `Renderer: ${backend} | Scene: ${currentScene} | Bodies: ${world.getBodyCount()} | Step: ${lastStepMs.toFixed(2)} ms`;
+      if (currentScene === "krb") {
+        energyEl.textContent = `Total Mechanical Energy: ${computeTotalEnergyJ().toFixed(2)} J (KRB ${krbEnabled ? "ON" : "OFF"})`;
+      }
     }
-    animate();
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>
