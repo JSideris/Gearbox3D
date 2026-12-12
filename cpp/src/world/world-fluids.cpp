@@ -9,6 +9,57 @@
 namespace {
 
 constexpr float PI = 3.14159265358979323846f;
+constexpr double PI_D = 3.14159265358979323846;
+
+// 16-point Gauss-Legendre positive nodes and weights on [-1, 1] (symmetric pairs)
+constexpr double GL16_X[8] = {
+    0.09501250983763744019,
+    0.28160355077925891323,
+    0.45801677765722738634,
+    0.61787624440264374845,
+    0.75540440835500303390,
+    0.86563120238783174388,
+    0.94457502307323257608,
+    0.98940093499164993260
+};
+constexpr double GL16_W[8] = {
+    0.18945061045506849629,
+    0.18260341504492358887,
+    0.16915651939500253819,
+    0.14959598881657673208,
+    0.12462897125553387205,
+    0.09515851168249278481,
+    0.06225352393864789286,
+    0.02715245941175409485
+};
+
+struct DVec3 {
+    double x = 0.0, y = 0.0, z = 0.0;
+    constexpr DVec3() = default;
+    constexpr DVec3(double x, double y, double z) : x(x), y(y), z(z) {}
+    explicit DVec3(const Vec3& v) : x(v.x), y(v.y), z(v.z) {}
+
+    DVec3 operator+(const DVec3& o) const { return {x + o.x, y + o.y, z + o.z}; }
+    DVec3 operator-(const DVec3& o) const { return {x - o.x, y - o.y, z - o.z}; }
+    DVec3 operator-() const { return {-x, -y, -z}; }
+    DVec3 operator*(double s) const { return {x * s, y * s, z * s}; }
+    DVec3& operator+=(const DVec3& o) { x += o.x; y += o.y; z += o.z; return *this; }
+    DVec3& operator*=(double s) { x *= s; y *= s; z *= s; return *this; }
+
+    double dot(const DVec3& o) const { return x * o.x + y * o.y + z * o.z; }
+    DVec3 cross(const DVec3& o) const {
+        return {y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x};
+    }
+    double magSq() const { return x * x + y * y + z * z; }
+    double mag() const { return std::sqrt(magSq()); }
+    DVec3 normalized() const {
+        double m = mag();
+        return (m > 1e-15) ? (*this * (1.0 / m)) : DVec3{};
+    }
+    Vec3 toVec3() const {
+        return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+    }
+};
 
 void getFixturePose(const Fixture* f, Vec3& pos, Quat& rot) {
     Vec3 bPos = f->body ? f->body->getPosition() : Vec3{};
@@ -17,60 +68,64 @@ void getFixturePose(const Fixture* f, Vec3& pos, Quat& rot) {
     rot = (bRot * f->getLocalOrientation()).normalized();
 }
 
-// Compute submerged volume & world center of buoyancy for a closed triangulated polyhedron
-// clipped against the half-space (p - planePt) . planeN <= 0.
-void clipPolyhedronAgainstPlane(const std::vector<Vec3>& worldVerts,
+// Compute submerged volume & center-of-buoyancy first moment (in double precision)
+// for a closed triangulated polyhedron clipped against the half-space (p - planePt) . planeN <= 0.
+void clipPolyhedronAgainstPlane(const std::vector<DVec3>& verts,
                                 const std::vector<uint32_t>& indices,
-                                const Vec3& planePt, const Vec3& planeN,
-                                float& outSubVol, Vec3& outSubMoment) {
-    outSubVol = 0.0f;
+                                const DVec3& planePt, const DVec3& planeN,
+                                bool flipInputWinding,
+                                double& outSubVol, DVec3& outSubMoment) {
+    outSubVol = 0.0;
     outSubMoment = {};
-    if (worldVerts.empty() || indices.size() < 3) return;
+    if (verts.empty() || indices.size() < 3) return;
 
-    // Reference origin near polyhedron center improves floating-point precision
-    Vec3 refOrigin{};
-    for (const auto& v : worldVerts) refOrigin += v;
-    refOrigin *= (1.0f / static_cast<float>(worldVerts.size()));
+    // Reference origin near polyhedron center eliminates catastrophic cancellation far from origin
+    DVec3 refOrigin{};
+    for (const auto& v : verts) refOrigin += v;
+    refOrigin *= (1.0 / static_cast<double>(verts.size()));
 
-    auto addTet = [&](const Vec3& a, const Vec3& b, const Vec3& c) {
-        Vec3 ra = a - refOrigin;
-        Vec3 rb = b - refOrigin;
-        Vec3 rc = c - refOrigin;
-        float v6 = ra.dot(rb.cross(rc));
-        float vol = v6 / 6.0f;
-        Vec3 centroid = refOrigin + (ra + rb + rc) * 0.25f;
-        outSubVol += vol;
-        outSubMoment += centroid * vol;
+    double subVol = 0.0;
+    DVec3 subMomentRel{};
+
+    auto addTet = [&](const DVec3& a, const DVec3& b, const DVec3& c) {
+        DVec3 ra = a - refOrigin;
+        DVec3 rb = b - refOrigin;
+        DVec3 rc = c - refOrigin;
+        double vol = ra.dot(rb.cross(rc)) / 6.0;
+        DVec3 centroidRel = (ra + rb + rc) * 0.25;
+        subVol += vol;
+        subMomentRel += centroidRel * vol;
     };
 
-    std::vector<Vec3> capPts;
-    capPts.reserve(16);
+    std::vector<DVec3> capPtsRaw;
+    capPtsRaw.reserve(16);
 
     for (size_t i = 0; i + 2 < indices.size(); i += 3) {
-        const Vec3& v0 = worldVerts[indices[i + 0]];
-        const Vec3& v1 = worldVerts[indices[i + 1]];
-        const Vec3& v2 = worldVerts[indices[i + 2]];
+        const DVec3& v0 = verts[indices[i + 0]];
+        const DVec3& v1 = verts[indices[i + (flipInputWinding ? 2 : 1)]];
+        const DVec3& v2 = verts[indices[i + (flipInputWinding ? 1 : 2)]];
 
-        float d0 = (v0 - planePt).dot(planeN);
-        float d1 = (v1 - planePt).dot(planeN);
-        float d2 = (v2 - planePt).dot(planeN);
+        double d0 = (v0 - planePt).dot(planeN);
+        double d1 = (v1 - planePt).dot(planeN);
+        double d2 = (v2 - planePt).dot(planeN);
 
         // Clip triangle against plane d <= 0 (Sutherland-Hodgman)
-        Vec3 inV[3] = {v0, v1, v2};
-        float inD[3] = {d0, d1, d2};
-        Vec3 poly[4];
+        DVec3 inV[3] = {v0, v1, v2};
+        double inD[3] = {d0, d1, d2};
+        DVec3 poly[4];
         int polyCount = 0;
 
         for (int e = 0; e < 3; ++e) {
             int next = (e + 1) % 3;
-            bool curIn = inD[e] <= 0.0f;
-            bool nxtIn = inD[next] <= 0.0f;
+            bool curIn = inD[e] <= 0.0;
+            bool nxtIn = inD[next] <= 0.0;
             if (curIn) poly[polyCount++] = inV[e];
             if (curIn != nxtIn) {
-                float t = inD[e] / (inD[e] - inD[next]);
-                Vec3 inter = inV[e] + (inV[next] - inV[e]) * t;
+                double denom = inD[e] - inD[next];
+                double t = (std::fabs(denom) > 1e-15) ? (inD[e] / denom) : 0.0;
+                DVec3 inter = inV[e] + (inV[next] - inV[e]) * t;
                 poly[polyCount++] = inter;
-                capPts.push_back(inter);
+                capPtsRaw.push_back(inter);
             }
         }
 
@@ -82,79 +137,102 @@ void clipPolyhedronAgainstPlane(const std::vector<Vec3>& worldVerts,
         }
     }
 
-    // Close the water-surface cap polygon so the submerged region is a closed volume
+    // Deduplicate water-surface intersection vertices within 1e-5 squared distance
+    std::vector<DVec3> capPts;
+    capPts.reserve(capPtsRaw.size());
+    for (const auto& p : capPtsRaw) {
+        bool dup = false;
+        for (const auto& q : capPts) {
+            if ((p - q).magSq() <= 1e-5) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) capPts.push_back(p);
+    }
+
+    // Close the water-surface cap polygon with explicit outward +planeN winding
     if (capPts.size() >= 3) {
-        Vec3 capCenter{};
+        DVec3 capCenter{};
         for (const auto& p : capPts) capCenter += p;
-        capCenter *= (1.0f / static_cast<float>(capPts.size()));
+        capCenter *= (1.0 / static_cast<double>(capPts.size()));
 
-        Vec3 u = (std::fabs(planeN.x) >= 0.57735f)
-                     ? Vec3(planeN.y, -planeN.x, 0.0f).normalized()
-                     : Vec3(0.0f, planeN.z, -planeN.y).normalized();
-        Vec3 v = planeN.cross(u);
+        DVec3 u = (std::fabs(planeN.x) >= 0.57735)
+                      ? DVec3(planeN.y, -planeN.x, 0.0).normalized()
+                      : DVec3(0.0, planeN.z, -planeN.y).normalized();
+        DVec3 v = planeN.cross(u);
 
-        std::sort(capPts.begin(), capPts.end(), [&](const Vec3& a, const Vec3& b) {
-            Vec3 da = a - capCenter;
-            Vec3 db = b - capCenter;
+        std::sort(capPts.begin(), capPts.end(), [&](const DVec3& a, const DVec3& b) {
+            DVec3 da = a - capCenter;
+            DVec3 db = b - capCenter;
             return std::atan2(da.dot(v), da.dot(u)) < std::atan2(db.dot(v), db.dot(u));
         });
 
         for (size_t i = 0; i < capPts.size(); ++i) {
-            const Vec3& p0 = capPts[i];
-            const Vec3& p1 = capPts[(i + 1) % capPts.size()];
-            // Outward normal of the cap is +planeN
-            addTet(capCenter, p0, p1);
+            const DVec3& p0 = capPts[i];
+            const DVec3& p1 = capPts[(i + 1) % capPts.size()];
+            // Ensure cap fan triangle has outward normal +planeN
+            if ((p0 - capCenter).cross(p1 - capCenter).dot(planeN) >= 0.0) {
+                addTet(capCenter, p0, p1);
+            } else {
+                addTet(capCenter, p1, p0);
+            }
         }
     }
 
-    if (outSubVol < 0.0f) {
-        outSubVol = -outSubVol;
-        outSubMoment = -outSubMoment;
+    if (subVol < 0.0) {
+        subVol = -subVol;
+        subMomentRel = -subMomentRel;
     }
+
+    outSubVol = subVol;
+    outSubMoment = refOrigin * subVol + subMomentRel;
 }
 
 void computeFixtureSubmersion(const Fixture* f, const WaterPlane3D& water,
-                              float& outSubVol, Vec3& outSubMoment, float& outTotalVol) {
-    outSubVol = 0.0f;
+                              double& outSubVol, DVec3& outSubMoment, double& outTotalVol) {
+    outSubVol = 0.0;
     outSubMoment = {};
-    outTotalVol = 0.0f;
+    outTotalVol = 0.0;
 
     Vec3 pos;
     Quat rot;
     getFixturePose(f, pos, rot);
+    const DVec3 posD(pos);
+    const DVec3 planePtD(water.surfacePoint);
+    const DVec3 planeND = DVec3(water.normal).normalized();
 
     switch (f->shape) {
         case ObjectShape::SPHERE: {
-            float r = f->getRadius();
-            outTotalVol = (4.0f / 3.0f) * PI * r * r * r;
-            float dist = (pos - water.surfacePoint).dot(water.normal);
+            double r = static_cast<double>(f->getRadius());
+            outTotalVol = (4.0 / 3.0) * PI_D * r * r * r;
+            double dist = (posD - planePtD).dot(planeND);
             if (dist >= r) return;
             if (dist <= -r) {
                 outSubVol = outTotalVol;
-                outSubMoment = pos * outTotalVol;
+                outSubMoment = posD * outTotalVol;
                 return;
             }
             // Exact spherical cap of height h = r - dist
-            float h = r - dist;
-            float vol = (PI * h * h / 3.0f) * (3.0f * r - h);
-            // Distance of spherical cap centroid from sphere center along -water.normal
-            float zc = (3.0f * (2.0f * r - h) * (2.0f * r - h)) / (4.0f * (3.0f * r - h));
-            Vec3 cb = pos - water.normal * zc;
+            double h = r - dist;
+            double vol = (PI_D * h * h / 3.0) * (3.0 * r - h);
+            double zc = (3.0 * (2.0 * r - h) * (2.0 * r - h)) / (4.0 * (3.0 * r - h));
+            DVec3 cb = posD - planeND * zc;
             outSubVol = vol;
             outSubMoment = cb * vol;
             return;
         }
         case ObjectShape::BOX: {
             Vec3 h = f->getHalfExtents();
-            outTotalVol = 8.0f * h.x * h.y * h.z;
-            std::vector<Vec3> verts(8);
+            outTotalVol = 8.0 * static_cast<double>(h.x) * static_cast<double>(h.y) * static_cast<double>(h.z);
+            std::vector<DVec3> relVerts(8);
             for (int i = 0; i < 8; ++i) {
                 Vec3 lv{
                     (i & 1) ? h.x : -h.x,
                     (i & 2) ? h.y : -h.y,
                     (i & 4) ? h.z : -h.z
                 };
-                verts[i] = pos + rot.rotate(lv);
+                relVerts[i] = DVec3(rot.rotate(lv));
             }
             // Outward-wound 12 triangles of the box
             static const std::vector<uint32_t> boxIdx = {
@@ -165,67 +243,244 @@ void computeFixtureSubmersion(const Fixture* f, const WaterPlane3D& water,
                 0, 4, 6,  0, 6, 2, // -X
                 1, 3, 7,  1, 7, 5  // +X
             };
-            clipPolyhedronAgainstPlane(verts, boxIdx, water.surfacePoint, water.normal, outSubVol, outSubMoment);
-            outSubVol = std::clamp(outSubVol, 0.0f, outTotalVol);
+            double subVol = 0.0;
+            DVec3 subMomRel{};
+            clipPolyhedronAgainstPlane(relVerts, boxIdx, planePtD - posD, planeND, false, subVol, subMomRel);
+            subVol = std::clamp(subVol, 0.0, outTotalVol);
+            outSubVol = subVol;
+            outSubMoment = posD * subVol + subMomRel;
             return;
         }
         case ObjectShape::CONVEX_HULL: {
             const auto* entry = f->world.shapePool.get(f->shapeHandle);
             if (!entry || entry->kind != PooledShapeKind::CONVEX_HULL || entry->hull.vertices.empty()) return;
             const auto& hull = entry->hull;
-            std::vector<Vec3> wv(hull.vertices.size());
-            for (size_t i = 0; i < hull.vertices.size(); ++i) {
-                wv[i] = pos + rot.rotate(hull.vertices[i]);
-            }
             if (hull.indices.size() >= 3) {
-                float fullVol = 0.0f;
+                DVec3 localRef{};
+                for (const auto& lv : hull.vertices) localRef += DVec3(lv);
+                localRef *= (1.0 / static_cast<double>(hull.vertices.size()));
+
+                double signedFullVol = 0.0;
                 for (size_t i = 0; i + 2 < hull.indices.size(); i += 3) {
-                    fullVol += hull.vertices[hull.indices[i]].dot(
-                        hull.vertices[hull.indices[i + 1]].cross(hull.vertices[hull.indices[i + 2]])) / 6.0f;
+                    DVec3 a = DVec3(hull.vertices[hull.indices[i + 0]]) - localRef;
+                    DVec3 b = DVec3(hull.vertices[hull.indices[i + 1]]) - localRef;
+                    DVec3 c = DVec3(hull.vertices[hull.indices[i + 2]]) - localRef;
+                    signedFullVol += a.dot(b.cross(c)) / 6.0;
                 }
-                outTotalVol = std::fabs(fullVol);
-                clipPolyhedronAgainstPlane(wv, hull.indices, water.surfacePoint, water.normal, outSubVol, outSubMoment);
-                outSubVol = std::clamp(outSubVol, 0.0f, outTotalVol);
+                outTotalVol = std::fabs(signedFullVol);
+                bool flipWinding = (signedFullVol < 0.0);
+
+                std::vector<DVec3> relVerts(hull.vertices.size());
+                for (size_t i = 0; i < hull.vertices.size(); ++i) {
+                    relVerts[i] = DVec3(rot.rotate(hull.vertices[i]));
+                }
+                double subVol = 0.0;
+                DVec3 subMomRel{};
+                clipPolyhedronAgainstPlane(relVerts, hull.indices, planePtD - posD, planeND, flipWinding, subVol, subMomRel);
+                subVol = std::clamp(subVol, 0.0, outTotalVol);
+                outSubVol = subVol;
+                outSubMoment = posD * subVol + subMomRel;
             }
             return;
         }
         case ObjectShape::CAPSULE:
         case ObjectShape::CYLINDER: {
-            float r = f->getRadius();
-            float hh = f->getHalfHeight();
-            bool isCap = (f->shape == ObjectShape::CAPSULE);
-            float cylVol = PI * r * r * (2.0f * hh);
-            float sphVol = isCap ? ((4.0f / 3.0f) * PI * r * r * r) : 0.0f;
+            const double rd = static_cast<double>(f->getRadius());
+            const double hhd = static_cast<double>(f->getHalfHeight());
+            const bool isCap = (f->shape == ObjectShape::CAPSULE);
+            const double cylVol = PI_D * rd * rd * (2.0 * hhd);
+            const double sphVol = isCap ? ((4.0 / 3.0) * PI_D * rd * rd * rd) : 0.0;
             outTotalVol = cylVol + sphVol;
+            if (rd <= 0.0 || outTotalVol <= 0.0) return;
 
-            // Axial slice integration (16 slices along local Y)
-            constexpr int SLICES = 16;
-            float totalHalf = hh + (isCap ? r : 0.0f);
-            float dy = (2.0f * totalHalf) / static_cast<float>(SLICES);
-            Vec3 axisY = rot.rotate({0.0f, 1.0f, 0.0f});
-            for (int s = 0; s < SLICES; ++s) {
-                float y = -totalHalf + (static_cast<float>(s) + 0.5f) * dy;
-                float sliceR = r;
-                if (isCap && std::fabs(y) > hh) {
-                    float d = std::fabs(y) - hh;
-                    sliceR = std::sqrt(std::max(0.0f, r * r - d * d));
+            const DVec3 axisY = DVec3(rot.rotate({0.0f, 1.0f, 0.0f})).normalized();
+            const double c0 = (posD - planePtD).dot(planeND);
+            const double cosTheta = axisY.dot(planeND);
+            const DVec3 nPerpRaw = planeND - axisY * cosTheta;
+            const double sinTheta = nPerpRaw.mag();
+
+            // Exact analytical upright/vertical case (cylinder + hemispherical caps)
+            if (sinTheta < 1e-6) {
+                const DVec3 axisUp = (cosTheta >= 0.0) ? axisY : -axisY;
+                const double yMax = -c0;
+                double subVol = 0.0;
+                double subMomY = 0.0;
+
+                if (hhd > 0.0 && yMax > -hhd) {
+                    double y0 = -hhd;
+                    double y1 = std::min(hhd, yMax);
+                    double v = PI_D * rd * rd * (y1 - y0);
+                    subVol += v;
+                    subMomY += v * 0.5 * (y0 + y1);
                 }
-                float sliceVol = PI * sliceR * sliceR * dy;
-                Vec3 sliceCenter = pos + axisY * y;
-                float dist = (sliceCenter - water.surfacePoint).dot(water.normal);
-                if (dist <= -sliceR) {
-                    outSubVol += sliceVol;
-                    outSubMoment += sliceCenter * sliceVol;
-                } else if (dist < sliceR) {
-                    // Linear fraction across circular cross-section
-                    float frac = std::clamp((sliceR - dist) / (2.0f * sliceR), 0.0f, 1.0f);
-                    float sv = sliceVol * frac;
-                    Vec3 sc = sliceCenter - water.normal * (0.25f * sliceR * (1.0f - frac));
-                    outSubVol += sv;
-                    outSubMoment += sc * sv;
+
+                auto addVerticalHemi = [&](double yc, double tMin, double tMax) {
+                    double t1 = std::min(tMax, yMax - yc);
+                    if (t1 <= tMin) return;
+                    double t0 = tMin;
+                    double r2 = rd * rd;
+                    double v = PI_D * (r2 * (t1 - t0) - (t1 * t1 * t1 - t0 * t0 * t0) / 3.0);
+                    double mt = PI_D * (0.5 * r2 * (t1 * t1 - t0 * t0) -
+                                        0.25 * (t1 * t1 * t1 * t1 - t0 * t0 * t0 * t0));
+                    subVol += v;
+                    subMomY += mt + yc * v;
+                };
+                if (isCap) {
+                    addVerticalHemi(-hhd, -rd, 0.0);
+                    addVerticalHemi(+hhd, 0.0, +rd);
+                }
+
+                subVol = std::clamp(subVol, 0.0, outTotalVol);
+                outSubVol = subVol;
+                outSubMoment = posD * subVol + axisUp * subMomY;
+                return;
+            }
+
+            // General horizontal / tilted case: exact circular-segment integration along local Y
+            // split at exact plane-intersection breakpoints with smooth cosine-substituted 16-pt Gauss-Legendre.
+            const DVec3 nPerp = nPerpRaw * (1.0 / sinTheta);
+            double subVol = 0.0;
+            double subMomY = 0.0;
+            double subMomPerp = 0.0;
+
+            auto evalSlice = [](double sliceR, double u, double& area, double& mPerp) {
+                if (sliceR <= 0.0 || u >= sliceR) {
+                    area = 0.0;
+                    mPerp = 0.0;
+                    return;
+                }
+                if (u <= -sliceR) {
+                    area = PI_D * sliceR * sliceR;
+                    mPerp = 0.0;
+                    return;
+                }
+                double root = std::sqrt(std::max(0.0, sliceR * sliceR - u * u));
+                double ratio = std::clamp(u / sliceR, -1.0, 1.0);
+                area = sliceR * sliceR * std::acos(ratio) - u * root;
+                mPerp = -(2.0 / 3.0) * root * root * root;
+            };
+
+            auto integratePartialInterval = [&](double a, double b, auto sliceRadiusFn) {
+                if (b <= a) return;
+                const double mid = 0.5 * (a + b);
+                const double half = 0.5 * (b - a);
+                const double scale = half * (0.5 * PI_D);
+                for (int i = 0; i < 8; ++i) {
+                    for (int sgn = -1; sgn <= 1; sgn += 2) {
+                        double xi = sgn * GL16_X[i];
+                        double theta = 0.5 * PI_D * (xi + 1.0);
+                        double y = mid - half * std::cos(theta);
+                        double weight = GL16_W[i] * scale * std::sin(theta);
+                        double sliceR = sliceRadiusFn(y);
+                        double u = (c0 + cosTheta * y) / sinTheta;
+                        double area = 0.0, mPerp = 0.0;
+                        evalSlice(sliceR, u, area, mPerp);
+                        double dv = area * weight;
+                        subVol += dv;
+                        subMomY += y * dv;
+                        subMomPerp += mPerp * weight;
+                    }
+                }
+            };
+
+            // 1. Cylindrical barrel [-hhd, +hhd]
+            if (hhd > 0.0) {
+                if (std::fabs(cosTheta) <= 1e-12) {
+                    // Purely horizontal barrel: constant cross-section across [-hhd, +hhd]
+                    double area = 0.0, mPerp = 0.0;
+                    evalSlice(rd, c0 / sinTheta, area, mPerp);
+                    double len = 2.0 * hhd;
+                    subVol += area * len;
+                    subMomPerp += mPerp * len;
+                } else {
+                    double pts[4];
+                    int count = 0;
+                    pts[count++] = -hhd;
+                    double yNeg = (-rd * sinTheta - c0) / cosTheta;
+                    double yPos = (+rd * sinTheta - c0) / cosTheta;
+                    if (yNeg > -hhd + 1e-12 && yNeg < hhd - 1e-12) pts[count++] = yNeg;
+                    if (yPos > -hhd + 1e-12 && yPos < hhd - 1e-12) pts[count++] = yPos;
+                    pts[count++] = +hhd;
+                    std::sort(pts, pts + count);
+
+                    for (int k = 0; k + 1 < count; ++k) {
+                        double a = pts[k];
+                        double b = pts[k + 1];
+                        if (b - a <= 1e-14) continue;
+                        double ym = 0.5 * (a + b);
+                        double um = (c0 + cosTheta * ym) / sinTheta;
+                        if (um >= rd) {
+                            continue;
+                        } else if (um <= -rd) {
+                            double v = PI_D * rd * rd * (b - a);
+                            subVol += v;
+                            subMomY += v * 0.5 * (a + b);
+                        } else {
+                            integratePartialInterval(a, b, [&](double) { return rd; });
+                        }
+                    }
                 }
             }
-            outSubVol = std::clamp(outSubVol, 0.0f, outTotalVol);
+
+            // 2. Hemispherical end-caps for capsules
+            if (isCap) {
+                auto integrateHemi = [&](double yc, double tMin, double tMax) {
+                    double dc = c0 + cosTheta * yc;
+                    if (dc >= rd) return;
+                    if (dc <= -rd) {
+                        double r2 = rd * rd;
+                        double v = PI_D * (r2 * (tMax - tMin) - (tMax * tMax * tMax - tMin * tMin * tMin) / 3.0);
+                        double mt = PI_D * (0.5 * r2 * (tMax * tMax - tMin * tMin) -
+                                            0.25 * (tMax * tMax * tMax * tMax - tMin * tMin * tMin * tMin));
+                        subVol += v;
+                        subMomY += mt + yc * v;
+                        return;
+                    }
+
+                    double disc = sinTheta * std::sqrt(std::max(0.0, rd * rd - dc * dc));
+                    double t1 = -dc * cosTheta - disc;
+                    double t2 = -dc * cosTheta + disc;
+
+                    double pts[4];
+                    int count = 0;
+                    pts[count++] = tMin;
+                    if (t1 > tMin + 1e-12 && t1 < tMax - 1e-12) pts[count++] = t1;
+                    if (t2 > tMin + 1e-12 && t2 < tMax - 1e-12) pts[count++] = t2;
+                    pts[count++] = tMax;
+                    std::sort(pts, pts + count);
+
+                    for (int k = 0; k + 1 < count; ++k) {
+                        double a = pts[k];
+                        double b = pts[k + 1];
+                        if (b - a <= 1e-14) continue;
+                        double tm = 0.5 * (a + b);
+                        double rm = std::sqrt(std::max(0.0, rd * rd - tm * tm));
+                        double um = (dc + cosTheta * tm) / sinTheta;
+                        if (um >= rm) {
+                            continue;
+                        } else if (um <= -rm) {
+                            double r2 = rd * rd;
+                            double v = PI_D * (r2 * (b - a) - (b * b * b - a * a * a) / 3.0);
+                            double mt = PI_D * (0.5 * r2 * (b * b - a * a) -
+                                                0.25 * (b * b * b * b - a * a * a * a));
+                            subVol += v;
+                            subMomY += mt + yc * v;
+                        } else {
+                            integratePartialInterval(yc + a, yc + b, [&](double y) {
+                                double t = y - yc;
+                                return std::sqrt(std::max(0.0, rd * rd - t * t));
+                            });
+                        }
+                    }
+                };
+
+                integrateHemi(-hhd, -rd, 0.0);
+                integrateHemi(+hhd, 0.0, +rd);
+            }
+
+            subVol = std::clamp(subVol, 0.0, outTotalVol);
+            outSubVol = subVol;
+            outSubMoment = posD * subVol + axisY * subMomY + nPerp * subMomPerp;
             return;
         }
         default:
@@ -240,6 +495,12 @@ void sampleAirField(const World& world, const Vec3& p, Vec3& outVel, float& outD
         return;
     }
     const AirGrid3D& g = *world.airGrid;
+    if (g.nx < 1 || g.ny < 1 || g.nz < 1 || g.spacing <= 0.0f || g.samples.empty() ||
+        !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+        outVel = {};
+        outDensity = 0.0f;
+        return;
+    }
     float gx = std::clamp((p.x - g.origin.x) / g.spacing, 0.0f, static_cast<float>(g.nx - 1));
     float gy = std::clamp((p.y - g.origin.y) / g.spacing, 0.0f, static_cast<float>(g.ny - 1));
     float gz = std::clamp((p.z - g.origin.z) / g.spacing, 0.0f, static_cast<float>(g.nz - 1));
@@ -447,24 +708,26 @@ Submersion3D World::getSubmersion(int bodyId) const {
     Body* b = getBody(bodyId);
     if (!b) return res;
 
-    float totalSubVol = 0.0f;
-    float totalBodyVol = 0.0f;
-    Vec3 totalMoment{};
+    double totalSubVol = 0.0;
+    double totalBodyVol = 0.0;
+    DVec3 totalMoment{};
 
     for (const Fixture* f : b->fixtures) {
         if (!f || f->isSensor()) continue;
-        float sv = 0.0f, tv = 0.0f;
-        Vec3 sm{};
+        double sv = 0.0, tv = 0.0;
+        DVec3 sm{};
         computeFixtureSubmersion(f, water, sv, sm, tv);
         totalSubVol += sv;
         totalBodyVol += tv;
         totalMoment += sm;
     }
 
-    if (totalSubVol > 1e-8f) {
-        res.volume = totalSubVol;
-        res.center = totalMoment * (1.0f / totalSubVol);
-        res.fraction = (totalBodyVol > 1e-8f) ? std::clamp(totalSubVol / totalBodyVol, 0.0f, 1.0f) : 0.0f;
+    if (totalSubVol > 1e-10) {
+        res.volume = static_cast<float>(totalSubVol);
+        res.center = (totalMoment * (1.0 / totalSubVol)).toVec3();
+        res.fraction = (totalBodyVol > 1e-10)
+                           ? static_cast<float>(std::clamp(totalSubVol / totalBodyVol, 0.0, 1.0))
+                           : 0.0f;
     }
     return res;
 }
@@ -495,19 +758,39 @@ void World::_applyBuoyancy(float dt) {
 
         if (linDrag > 0.0f) {
             Vec3 vRel = (b->getVelocity() + b->getAngularVelocity().cross(rCb)) - water.velocity;
-            float maxRate = 0.9f / dt;
-            float k = std::min(linDrag * sub.fraction, maxRate);
-            Vec3 fDrag = -vRel * (k * b->getMass());
-            b->applyForce(fDrag);
-            b->applyTorque(rCb.cross(fDrag));
+            float vMag = vRel.magnitude();
+            if (vMag > 1e-6f) {
+                float maxRate = 0.9f / dt;
+                float k = std::min(linDrag * sub.fraction, maxRate);
+                Vec3 fDrag = -vRel * (k * b->getMass());
+                float fMag = fDrag.magnitude();
+                if (fMag > 1e-8f) {
+                    Vec3 dir = fDrag * (1.0f / fMag);
+                    Vec3 rCrossDir = rCb.cross(dir);
+                    float invEffMass = b->getInverseMass() + rCrossDir.dot(b->getWorldInverseInertia() * rCrossDir);
+                    if (invEffMass > 1e-8f) {
+                        float maxForce = 0.9f * vMag / (invEffMass * dt);
+                        if (fMag > maxForce) fDrag *= (maxForce / fMag);
+                    }
+                    b->applyForce(fDrag);
+                    b->applyTorque(rCb.cross(fDrag));
+                }
+            }
         }
 
         if (angDrag > 0.0f) {
             Vec3 w = b->getAngularVelocity();
             float maxRate = 0.9f / dt;
             float k = std::min(angDrag * sub.fraction, maxRate);
-            // Scale by approximate inertia magnitude (m * r^2 ~ m)
-            Vec3 tDrag = -w * (k * b->getMass());
+            // Inertia-aware world torque: T = -(I_world * w) * k => dw = -w * (k * dt)
+            Vec3 invI = b->getLocalInverseInertia();
+            Vec3 localI{
+                (invI.x > 1e-8f) ? (1.0f / invI.x) : 0.0f,
+                (invI.y > 1e-8f) ? (1.0f / invI.y) : 0.0f,
+                (invI.z > 1e-8f) ? (1.0f / invI.z) : 0.0f
+            };
+            SymMat3 worldI = Mat3::fromQuat(b->getOrientation()).transformDiagonalInertia(localI);
+            Vec3 tDrag = -(worldI * w) * k;
             b->applyTorque(tDrag);
         }
     }
@@ -522,7 +805,11 @@ void World::setAir(float vx, float vy, float vz, float density, float speedOfSou
 }
 
 bool World::setAirGrid(AirGrid3D grid, float speedOfSound) {
-    if (grid.nx < 1 || grid.ny < 1 || grid.nz < 1 || grid.spacing <= 0.0f) return false;
+    if (grid.nx < 1 || grid.ny < 1 || grid.nz < 1 ||
+        !std::isfinite(grid.spacing) || grid.spacing <= 0.0f ||
+        !std::isfinite(grid.origin.x) || !std::isfinite(grid.origin.y) || !std::isfinite(grid.origin.z)) {
+        return false;
+    }
     size_t expected = static_cast<size_t>(grid.nx) * grid.ny * grid.nz * 4;
     if (grid.samples.size() != expected) return false;
     airGrid = std::make_unique<AirGrid3D>(std::move(grid));
@@ -584,6 +871,8 @@ void World::_applyAerodynamics(float dt) {
         Vec3 bodyV = b->getVelocity();
         Vec3 bodyW = b->getAngularVelocity();
         float mass = b->getMass();
+        float invMass = b->getInverseMass();
+        SymMat3 worldInvI = b->getWorldInverseInertia();
 
         // 1. Automatic oriented drag
         if (cfg.automatic && cfg.cd > 0.0f) {
@@ -610,6 +899,7 @@ void World::_applyAerodynamics(float dt) {
             Vec3 r = bodyQ.rotate(panel.localCenter);
             Vec3 worldPos = bodyPos + r;
             Vec3 worldN = bodyQ.rotate(panel.localNormal).normalized();
+            if (worldN.magnitudeSquared() < 1e-6f) continue;
 
             Vec3 airV;
             float rho = 0.0f;
@@ -629,10 +919,16 @@ void World::_applyAerodynamics(float dt) {
                 Vec3 vTang = vRel - worldN * vn;
                 F -= vTang * (0.5f * rho * speed * cfg.shear * panel.area);
             }
-            if (F.magnitudeSquared() > 0.0f) {
-                float fMag = F.magnitude();
-                float maxF = 0.9f * mass * speed / dt;
-                if (fMag > maxF) F *= (maxF / fMag);
+            float fMag = F.magnitude();
+            if (fMag > 1e-8f) {
+                Vec3 dir = F * (1.0f / fMag);
+                float vOpp = std::max(0.0f, -vRel.dot(dir));
+                Vec3 rCrossDir = r.cross(dir);
+                float invEffMass = invMass + rCrossDir.dot(worldInvI * rCrossDir);
+                if (invEffMass > 1e-8f) {
+                    float maxF = 0.9f * vOpp / (invEffMass * dt);
+                    if (fMag > maxF) F *= (maxF / fMag);
+                }
                 b->applyForce(F);
                 b->applyTorque(r.cross(F));
             }
@@ -644,7 +940,12 @@ void World::_applyAerodynamics(float dt) {
             Vec3 r = bodyQ.rotate(wing.localCenter);
             Vec3 worldPos = bodyPos + r;
             Vec3 chord = bodyQ.rotate(wing.localChordAxis).normalized();
-            Vec3 normal = bodyQ.rotate(wing.localNormalAxis).normalized();
+            Vec3 rawNormal = bodyQ.rotate(wing.localNormalAxis).normalized();
+            Vec3 span = chord.cross(rawNormal);
+            float spanLen = span.magnitude();
+            if (spanLen < 1e-6f) continue;
+            span *= (1.0f / spanLen);
+            Vec3 normal = span.cross(chord);
 
             Vec3 airV;
             float rho = 0.0f;
@@ -664,22 +965,29 @@ void World::_applyAerodynamics(float dt) {
             samplePolar(wing.polar, alpha, cl, cd);
 
             Vec3 dragDir = -vRel * (1.0f / speed);
-            Vec3 span = chord.cross(normal);
-            Vec3 liftDir = vRel.cross(span);
-            float liftLen = liftDir.magnitude();
+            // Smooth continuous lift axis: span x vRel = vChord * normal - vNormal * chord
+            // Always perpendicular to both vRel and span, with no discontinuity across vChord = 0
+            Vec3 liftVec = span.cross(vRel);
+            float liftLen = liftVec.magnitude();
+            Vec3 liftDir = (liftLen > 1e-6f) ? (liftVec * (1.0f / liftLen)) : Vec3{};
+
+            auto effectiveMassCap = [&](const Vec3& dir, float factor) -> float {
+                Vec3 rCrossDir = r.cross(dir);
+                float invEff = invMass + rCrossDir.dot(worldInvI * rCrossDir);
+                return (invEff > 1e-8f) ? (factor * speed / (invEff * dt)) : 0.0f;
+            };
+
+            float qDrag = 0.5f * rho * speed * speed * wing.area;
+            float maxDrag = effectiveMassCap(dragDir, 0.9f);
+            float dragMag = std::min(qDrag * std::max(0.0f, cd), maxDrag);
+
+            float liftMag = 0.0f;
             if (liftLen > 1e-6f) {
-                liftDir *= (1.0f / liftLen);
-                // Orient liftDir consistently with wing normal when vChord > 0
-                if (liftDir.dot(normal) < 0.0f && vChord >= 0.0f) liftDir = -liftDir;
-            } else {
-                liftDir = normal;
+                float qLift = 0.5f * rho * (liftLen * liftLen) * wing.area;
+                float maxLift = effectiveMassCap(liftDir, 0.45f);
+                liftMag = std::clamp(qLift * cl, -maxLift, maxLift);
             }
 
-            float q = 0.5f * rho * speed * speed * wing.area;
-            float maxDrag = 0.9f * mass * speed / dt;
-            float maxLift = 0.45f * mass * speed / dt;
-            float liftMag = std::clamp(q * cl, -maxLift, maxLift);
-            float dragMag = std::min(q * std::max(0.0f, cd), maxDrag);
             Vec3 F = liftDir * liftMag + dragDir * dragMag;
             b->applyForce(F);
             b->applyTorque(r.cross(F));
