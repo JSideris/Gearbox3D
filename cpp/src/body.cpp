@@ -117,25 +117,32 @@ void Body::setX(float x) {
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_X)] = x;
     recomputeAabb();
     wakeUp();
+    for (Body* c : contacts) if (c && c->isSleeping) c->wakeUp();
 }
 void Body::setY(float y) {
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_Y)] = y;
     recomputeAabb();
     wakeUp();
+    for (Body* c : contacts) if (c && c->isSleeping) c->wakeUp();
 }
 void Body::setZ(float z) {
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_Z)] = z;
     recomputeAabb();
     wakeUp();
+    for (Body* c : contacts) if (c && c->isSleeping) c->wakeUp();
 }
 
 Vec3 Body::getPosition() const { return {getX(), getY(), getZ()}; }
 void Body::setPosition(const Vec3& p) {
+    setPositionInternal(p);
+    recomputeAabb();
+    wakeUp();
+    for (Body* c : contacts) if (c && c->isSleeping) c->wakeUp();
+}
+void Body::setPositionInternal(const Vec3& p) {
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_X)] = p.x;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_Y)] = p.y;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_Z)] = p.z;
-    recomputeAabb();
-    wakeUp();
 }
 
 float Body::getQx() const { return world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_QX)]; }
@@ -148,14 +155,18 @@ void Body::setOrientation(float qx, float qy, float qz, float qw) {
     setOrientation(Quat(qx, qy, qz, qw));
 }
 void Body::setOrientation(const Quat& qIn) {
+    setOrientationInternal(qIn);
+    recomputeAabb();
+    wakeUp();
+    for (Body* c : contacts) if (c && c->isSleeping) c->wakeUp();
+}
+void Body::setOrientationInternal(const Quat& qIn) {
     Quat q = qIn.normalized();
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_QX)] = q.x;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_QY)] = q.y;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_QZ)] = q.z;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_QW)] = q.w;
     updateWorldInverseInertia();
-    recomputeAabb();
-    wakeUp();
 }
 
 Vec3 Body::getVelocity() const {
@@ -190,6 +201,14 @@ void Body::setAngularVelocityInternal(const Vec3& w) {
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_WX)] = w.x;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_WY)] = w.y;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_WZ)] = w.z;
+}
+
+Vec3 Body::getForceVelocity() const {
+    return {
+        world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_FORCE_VX)],
+        world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_FORCE_VY)],
+        world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_FORCE_VZ)]
+    };
 }
 
 float Body::getMass() const { return world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_M)]; }
@@ -355,7 +374,7 @@ void Body::sleep() {
     setAngularVelocityInternal({0.0f, 0.0f, 0.0f});
     setSleepTimer(0.0f);
     for (Fixture* fix : fixtures) {
-        if (fix && fix->bvhNode) {
+        if (fix && fix->bvhNode >= 0) {
             fix->bvhNode = world.bvh.moveLeaf(fix->bvhNode, fix->aabb, fix->getCollisionProperties());
         }
     }
@@ -379,7 +398,7 @@ void Body::forceWakeUp() {
     setSleepTimer(0.0f);
     world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)] &= ~IS_SLEEPING;
     for (Fixture* fix : fixtures) {
-        if (fix && fix->bvhNode) {
+        if (fix && fix->bvhNode >= 0) {
             fix->bvhNode = world.bvh.moveLeaf(fix->bvhNode, fix->aabb, fix->getCollisionProperties());
         }
     }
@@ -403,7 +422,7 @@ void Body::recomputeAabb() {
     for (Fixture* fix : fixtures) {
         if (!fix) continue;
         fix->updateAabb();
-        if (fix->bvhNode) {
+        if (fix->bvhNode >= 0) {
             fix->bvhNode = world.bvh.moveLeaf(fix->bvhNode, fix->aabb, fix->getCollisionProperties());
         }
     }

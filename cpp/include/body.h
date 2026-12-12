@@ -46,6 +46,7 @@ public:
     void setZ(float z);
     Vec3 getPosition() const;
     void setPosition(const Vec3& p);
+    void setPositionInternal(const Vec3& p);
 
     // Orientation quaternion
     float getQx() const;
@@ -55,6 +56,7 @@ public:
     Quat getOrientation() const;
     void setOrientation(float qx, float qy, float qz, float qw);
     void setOrientation(const Quat& q);
+    void setOrientationInternal(const Quat& q);
 
     // Linear & angular velocity
     Vec3 getVelocity() const;
@@ -63,6 +65,7 @@ public:
     Vec3 getAngularVelocity() const;
     void setAngularVelocity(const Vec3& w);
     void setAngularVelocityInternal(const Vec3& w);
+    Vec3 getForceVelocity() const;
 
     // Mass & inertia tensor
     float getMass() const;
@@ -105,6 +108,8 @@ public:
     void forceWakeUp();
     void addContact(Body* other);
     void removeContact(Body* other);
+    void clearContacts() { contacts.clear(); }
+    const std::vector<Body*>& getContacts() const { return contacts; }
     int getContactCount() const { return static_cast<int>(contacts.size()); }
     void recomputeAabb();
 

@@ -1,6 +1,50 @@
 #include "contact-constraint.h"
 #include "body.h"
+#include "world.h"
+#include "solver-data.h"
+#include "constants.h"
+#include "simd-math.h"
+#include <algorithm>
 #include <cmath>
+
+namespace {
+
+inline float angularEffectiveMass(const Vec3& r, const Vec3& axis, const SymMat3& invI) {
+    Vec3 rn = r.cross(axis);
+    Vec3 invIrn = invI * rn;
+    return rn.dot(invIrn);
+}
+
+inline float krbRestingPositionScale(float relativeVn, float forceVn, float expectedDisplacement, float dt) {
+    if (expectedDisplacement <= 1e-8f || dt <= 0.0f) return 1.0f;
+    const float accVn = forceVn / dt;
+    const float vImpactSq = relativeVn * relativeVn;
+    if (vImpactSq <= 1e-8f || accVn >= 0.0f) return 0.0f;
+    const float dhAfford = vImpactSq / (-2.0f * accVn);
+    return std::min(1.0f, dhAfford / expectedDisplacement);
+}
+
+inline float supportedWakeWindow(const ContactConstraint& c) {
+    if (!c.a) return 0.0f;
+    return 25.0f * c.a->world.getTimeStep() + 1e-12f;
+}
+
+inline bool contactRecentlyAwakened(const ContactConstraint& c) {
+    if (!c.a || !c.b) return false;
+    return std::min(c.a->timeSinceWake, c.b->timeSinceWake) < supportedWakeWindow(c);
+}
+
+inline bool suppressBounceOnSupportedWake(const ContactConstraint& c) {
+    if (!c.a || !c.b) return false;
+    if (!c.a->sleptOnSupport && !c.b->sleptOnSupport) return false;
+    const float window = supportedWakeWindow(c);
+    auto wakingOrFixed = [window](const Body* b) {
+        return b->type == ObjectType::FIXED_OBJECT || b->timeSinceWake < window;
+    };
+    return wakingOrFixed(c.a) && wakingOrFixed(c.b);
+}
+
+} // namespace
 
 void ContactConstraint::buildTangentBasis() {
     // Erin Catto's orthonormal basis construction from unit normal
@@ -13,41 +57,819 @@ void ContactConstraint::buildTangentBasis() {
 }
 
 void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb) {
-    (void)dt;
-    (void)enableRestitution;
     (void)enablePenetration;
-    (void)enableFriction;
-    (void)enableKrb;
-    // STUB: Compute 3D effective normal/tangent masses using body->getWorldInverseInertia(),
-    // Baumgarte bias, restitution velocity bias, 3D Kinematic Restitution Balancing (KRB)
-    // energy tax on position correction, and apply 4-point warm-start impulses.
+    if (!a || !b || pointCount <= 0) return;
+
     buildTangentBasis();
+
+    SolverData* sA = static_cast<SolverData*>(context.a);
+    SolverData* sB = static_cast<SolverData*>(context.b);
+    const Vec3 posA = a->getPosition();
+    const Vec3 posB = b->getPosition();
+    const float imA = sA ? sA->im : a->getInverseMass();
+    const float imB = sB ? sB->im : b->getInverseMass();
+    const SymMat3 invIA = sA ? sA->invI : a->getWorldInverseInertia();
+    const SymMat3 invIB = sB ? sB->invI : b->getWorldInverseInertia();
+    const Vec3 vA = sA ? sA->v : a->getVelocity();
+    const Vec3 vB = sB ? sB->v : b->getVelocity();
+    const Vec3 wA = sA ? sA->w : a->getAngularVelocity();
+    const Vec3 wB = sB ? sB->w : b->getAngularVelocity();
+
+    const Vec3 forceDiff = b->getForceVelocity() - a->getForceVelocity();
+    const float forceVn = forceDiff.dot(normal);
+
+#ifdef GEARBOX_DISABLE_KRB
+    const bool useKrb = false;
+#else
+    const bool useKrb = enableKrb;
+#endif
+
+    const int posIters = a->world.positionIterations;
+    const float cumulativeCorrectionFactor =
+        (posIters > 0) ? (1.0f - std::pow(1.0f - BAUMGARTE_FACTOR, static_cast<float>(posIters))) : 0.0f;
+
+    const bool suppressWakeBounce = suppressBounceOnSupportedWake(*this);
+    const bool recentlyAwakened = contactRecentlyAwakened(*this);
+
+    for (int i = 0; i < pointCount; ++i) {
+        ContactPoint& cp = points[i];
+        cp.rA = cp.point - posA;
+        cp.rB = cp.point - posB;
+
+        const float kNormal = imA + imB +
+            angularEffectiveMass(cp.rA, normal, invIA) +
+            angularEffectiveMass(cp.rB, normal, invIB);
+        cp.normalMass = (kNormal > 1e-6f) ? (1.0f / kNormal) : 0.0f;
+
+        const float kT1 = imA + imB +
+            angularEffectiveMass(cp.rA, tangent1, invIA) +
+            angularEffectiveMass(cp.rB, tangent1, invIB);
+        cp.tangentMass1 = (kT1 > 1e-6f) ? (1.0f / kT1) : 0.0f;
+
+        const float kT2 = imA + imB +
+            angularEffectiveMass(cp.rA, tangent2, invIA) +
+            angularEffectiveMass(cp.rB, tangent2, invIB);
+        cp.tangentMass2 = (kT2 > 1e-6f) ? (1.0f / kT2) : 0.0f;
+
+        const Vec3 velA = vA + wA.cross(cp.rA);
+        const Vec3 velB = vB + wB.cross(cp.rB);
+        const float vn = (velB - velA).dot(normal);
+
+        cp.krbPositionScale = 1.0f;
+        bool shouldBounce = false;
+
+        if (useKrb) {
+            const float relativeVn = vn - forceVn;
+            const float vBounce = -restitution * relativeVn;
+            shouldBounce = enableRestitution &&
+                (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+            if (suppressWakeBounce) shouldBounce = false;
+
+            if (shouldBounce) {
+                float expectedDisplacement = 0.0f;
+                if (cp.depth > 0.0f && enablePenetration) {
+                    float depthAfterVel = std::max(0.0f, (cp.depth - PENETRATION_SLOP) - vBounce * dt);
+                    expectedDisplacement = std::min(depthAfterVel, MAX_POSITION_CORRECTION) * cumulativeCorrectionFactor;
+                }
+                const float accVn = (dt > 0.0f) ? (forceVn / dt) : 0.0f;
+                const float workTerm = 2.0f * accVn * expectedDisplacement;
+                const float vSurfSq = relativeVn * relativeVn + workTerm;
+                const float vFinal = restitution * std::sqrt(std::max(0.0f, vSurfSq));
+                cp.bias = (cp.depth < 0.0f) ? -std::max(vFinal, cp.depth / dt) : -vFinal;
+            } else {
+                if (cp.depth < 0.0f) {
+                    cp.bias = suppressWakeBounce ? 0.0f : (-cp.depth / dt);
+                } else {
+                    cp.bias = 0.0f;
+                    if (cp.depth > 0.0f && enablePenetration && recentlyAwakened) {
+                        float expectedDisplacement =
+                            std::min(std::max(0.0f, cp.depth - PENETRATION_SLOP), MAX_POSITION_CORRECTION) *
+                            cumulativeCorrectionFactor;
+                        cp.krbPositionScale = krbRestingPositionScale(relativeVn, forceVn, expectedDisplacement, dt);
+                    }
+                }
+            }
+            if (suppressWakeBounce && cp.depth > 0.0f) {
+                cp.krbPositionScale = 0.0f;
+            }
+        } else {
+            const float relativeVn = vn;
+            shouldBounce = enableRestitution &&
+                (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+
+            const float scaleA = imA > 0.0f ? a->getGravityScale() : 0.0f;
+            const float scaleB = imB > 0.0f ? b->getGravityScale() : 0.0f;
+            const float closingGravityStep = (scaleA - scaleB) * a->world.getGravity().dot(normal) * dt;
+            const float launchSpeed = restitution * std::max(0.0f, -relativeVn);
+            if (launchSpeed > 0.0f && launchSpeed <= closingGravityStep) {
+                shouldBounce = false;
+            }
+            if (suppressWakeBounce) shouldBounce = false;
+
+            if (shouldBounce) {
+                cp.bias = (cp.depth < 0.0f) ? -std::max(launchSpeed, cp.depth / dt) : -launchSpeed;
+            } else {
+                cp.bias = (cp.depth < 0.0f) ? (suppressWakeBounce ? 0.0f : (-cp.depth / dt)) : 0.0f;
+            }
+        }
+
+        // Disable friction on speculative (non-penetrating) contacts
+        if (cp.depth < 0.0f) {
+            cp.tangentImpulse1 = 0.0f;
+            cp.tangentImpulse2 = 0.0f;
+        }
+        if (!enableFriction) {
+            cp.tangentImpulse1 = 0.0f;
+            cp.tangentImpulse2 = 0.0f;
+        }
+
+        // Apply warm-start impulse directly to SolverData
+        if (sA && sB && cp.depth >= 0.0f && !shouldBounce) {
+            Vec3 P = normal * cp.normalImpulse +
+                     tangent1 * cp.tangentImpulse1 +
+                     tangent2 * cp.tangentImpulse2;
+            if (imA > 0.0f) {
+                sA->v -= P * imA;
+                sA->w -= invIA * cp.rA.cross(P);
+            }
+            if (imB > 0.0f) {
+                sB->v += P * imB;
+                sB->w += invIB * cp.rB.cross(P);
+            }
+        } else if (shouldBounce || cp.depth < 0.0f) {
+            cp.normalImpulse = 0.0f;
+            cp.tangentImpulse1 = 0.0f;
+            cp.tangentImpulse2 = 0.0f;
+        }
+    }
 }
 
 void ContactConstraint::solve(bool enableNormal, bool enableFriction) {
-    (void)enableNormal;
-    (void)enableFriction;
-    // STUB: Scalar 3D sequential-impulse PGS normal + 2-axis Coulomb friction cone iteration.
+    SolverData* sA = static_cast<SolverData*>(context.a);
+    SolverData* sB = static_cast<SolverData*>(context.b);
+    if (!sA || !sB) return;
+
+    const float imA = sA->im;
+    const float imB = sB->im;
+    const SymMat3& invIA = sA->invI;
+    const SymMat3& invIB = sB->invI;
+
+    for (int i = 0; i < pointCount; ++i) {
+        ContactPoint& cp = points[i];
+
+        // 1. Normal impulse
+        if (enableNormal) {
+            Vec3 dv = (sB->v + sB->w.cross(cp.rB)) - (sA->v + sA->w.cross(cp.rA));
+            float vn = dv.dot(normal);
+            float dLambda = -(vn + cp.bias) * cp.normalMass;
+            float oldImpulse = cp.normalImpulse;
+            cp.normalImpulse = std::max(0.0f, oldImpulse + dLambda);
+            dLambda = cp.normalImpulse - oldImpulse;
+
+            if (dLambda != 0.0f) {
+                Vec3 Pn = normal * dLambda;
+                if (imA > 0.0f) {
+                    sA->v -= Pn * imA;
+                    sA->w -= invIA * cp.rA.cross(Pn);
+                }
+                if (imB > 0.0f) {
+                    sB->v += Pn * imB;
+                    sB->w += invIB * cp.rB.cross(Pn);
+                }
+            }
+        }
+
+        // 2. Coupled 2-axis Coulomb friction cone
+        if (enableFriction && cp.depth >= 0.0f && staticFriction > 0.0f && cp.normalImpulse > 0.0f) {
+            Vec3 dv = (sB->v + sB->w.cross(cp.rB)) - (sA->v + sA->w.cross(cp.rA));
+            float vt1 = dv.dot(tangent1);
+            float vt2 = dv.dot(tangent2);
+
+            float djt1 = -vt1 * cp.tangentMass1;
+            float djt2 = -vt2 * cp.tangentMass2;
+
+            float oldT1 = cp.tangentImpulse1;
+            float oldT2 = cp.tangentImpulse2;
+            float newT1 = oldT1 + djt1;
+            float newT2 = oldT2 + djt2;
+
+            float maxStatic = staticFriction * cp.normalImpulse;
+            float magSq = newT1 * newT1 + newT2 * newT2;
+            if (magSq > maxStatic * maxStatic) {
+                float maxKinetic = kineticFriction * cp.normalImpulse;
+                float invMag = 1.0f / std::sqrt(magSq);
+                newT1 *= maxKinetic * invMag;
+                newT2 *= maxKinetic * invMag;
+            }
+
+            cp.tangentImpulse1 = newT1;
+            cp.tangentImpulse2 = newT2;
+            float applyT1 = newT1 - oldT1;
+            float applyT2 = newT2 - oldT2;
+
+            if (applyT1 != 0.0f || applyT2 != 0.0f) {
+                Vec3 Pt = tangent1 * applyT1 + tangent2 * applyT2;
+                if (imA > 0.0f) {
+                    sA->v -= Pt * imA;
+                    sA->w -= invIA * cp.rA.cross(Pt);
+                }
+                if (imB > 0.0f) {
+                    sB->v += Pt * imB;
+                    sB->w += invIB * cp.rB.cross(Pt);
+                }
+            }
+        }
+    }
 }
 
 void ContactConstraint::solveFast() {
-    // STUB: Fast inner-loop PGS using SolverData* pointers in context.a / context.b.
+    bool useFriction = a ? a->world.hasFriction : true;
+    solve(true, useFriction);
 }
 
 void ContactConstraint::solvePosition() {
-    // STUB: Non-linear position correction scaled by krbPositionScale.
+    if (!a || !b || pointCount <= 0) return;
+    const float imA = a->getInverseMass();
+    const float imB = b->getInverseMass();
+    if (imA + imB <= 0.0f) return;
+
+    Vec3 posA = a->getPosition();
+    Vec3 posB = b->getPosition();
+    Quat qA = a->getOrientation();
+    Quat qB = b->getOrientation();
+    SymMat3 invIA = a->getWorldInverseInertia();
+    SymMat3 invIB = b->getWorldInverseInertia();
+
+    bool movedA = false;
+    bool movedB = false;
+
+    for (int i = 0; i < pointCount; ++i) {
+        const ContactPoint& cp = points[i];
+        if (cp.krbPositionScale <= 0.0f) continue;
+
+        Vec3 rA = qA.rotate(cp.localAnchorA);
+        Vec3 rB = qB.rotate(cp.localAnchorB);
+        Vec3 pA = posA + rA;
+        Vec3 pB = posB + rB;
+
+        // Positive separation means penetrating (pA is past pB along normal A->B)
+        float currentDepth = (pA - pB).dot(normal);
+        float C = std::max(0.0f, currentDepth - PENETRATION_SLOP);
+        if (C <= 0.0f) continue;
+
+        float correction = std::min(C, MAX_POSITION_CORRECTION) * BAUMGARTE_FACTOR * cp.krbPositionScale;
+        float k = imA + imB +
+                  angularEffectiveMass(rA, normal, invIA) +
+                  angularEffectiveMass(rB, normal, invIB);
+        if (k <= 1e-6f) continue;
+
+        float impulse = correction / k;
+        Vec3 P = normal * impulse;
+
+        if (imA > 0.0f) {
+            posA -= P * imA;
+            Vec3 dThetaA = -(invIA * rA.cross(P));
+            qA = qA.integrate(dThetaA, 1.0f);
+            movedA = true;
+        }
+        if (imB > 0.0f) {
+            posB += P * imB;
+            Vec3 dThetaB = invIB * rB.cross(P);
+            qB = qB.integrate(dThetaB, 1.0f);
+            movedB = true;
+        }
+    }
+
+    if (movedA) {
+        a->setPositionInternal(posA);
+        a->setOrientationInternal(qA);
+    }
+    if (movedB) {
+        b->setPositionInternal(posB);
+        b->setOrientationInternal(qB);
+    }
 }
 
+namespace {
+
+inline void simdSymMat3Mul(
+    V128 ixx, V128 iyy, V128 izz, V128 ixy, V128 ixz, V128 iyz,
+    V128 vx, V128 vy, V128 vz,
+    V128& ox, V128& oy, V128& oz) {
+    ox = v128_add_f32(v128_add_f32(v128_mul_f32(ixx, vx), v128_mul_f32(ixy, vy)), v128_mul_f32(ixz, vz));
+    oy = v128_add_f32(v128_add_f32(v128_mul_f32(ixy, vx), v128_mul_f32(iyy, vy)), v128_mul_f32(iyz, vz));
+    oz = v128_add_f32(v128_add_f32(v128_mul_f32(ixz, vx), v128_mul_f32(iyz, vy)), v128_mul_f32(izz, vz));
+}
+
+inline V128 simdAngEffMass(
+    V128 rx, V128 ry, V128 rz,
+    V128 ax, V128 ay, V128 az,
+    V128 ixx, V128 iyy, V128 izz, V128 ixy, V128 ixz, V128 iyz) {
+    V128 rnx = v128_cross3_x(rx, ry, rz, ax, ay, az);
+    V128 rny = v128_cross3_y(rx, ry, rz, ax, ay, az);
+    V128 rnz = v128_cross3_z(rx, ry, rz, ax, ay, az);
+    V128 ix, iy, iz;
+    simdSymMat3Mul(ixx, iyy, izz, ixy, ixz, iyz, rnx, rny, rnz, ix, iy, iz);
+    return v128_dot3_f32(rnx, rny, rnz, ix, iy, iz);
+}
+
+} // namespace
+
 void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb) {
-    // STUB: 4-wide Highway SIMD preSolve across graph-colored independent contacts.
-    for (int i = 0; i < 4; ++i) {
-        if (batch[i]) batch[i]->preSolve(dt, enableRestitution, enablePenetration, enableFriction, enableKrb);
+    // 4-wide Highway SIMD preSolve for graph-colored independent contacts.
+    alignas(16) float nxA[4] = {}, nyA[4] = {}, nzA[4] = {};
+    alignas(16) float t1xA[4] = {}, t1yA[4] = {}, t1zA[4] = {};
+    alignas(16) float t2xA[4] = {}, t2yA[4] = {}, t2zA[4] = {};
+    alignas(16) float imAA[4] = {}, imBA[4] = {};
+    alignas(16) float iAxxA[4] = {}, iAyyA[4] = {}, iAzzA[4] = {}, iAxyA[4] = {}, iAxzA[4] = {}, iAyzA[4] = {};
+    alignas(16) float iBxxA[4] = {}, iByyA[4] = {}, iBzzA[4] = {}, iBxyA[4] = {}, iBxzA[4] = {}, iByzA[4] = {};
+    alignas(16) float posAxA[4] = {}, posAyA[4] = {}, posAzA[4] = {};
+    alignas(16) float posBxA[4] = {}, posByA[4] = {}, posBzA[4] = {};
+    alignas(16) float vAxA[4] = {}, vAyA[4] = {}, vAzA[4] = {};
+    alignas(16) float wAxA[4] = {}, wAyA[4] = {}, wAzA[4] = {};
+    alignas(16) float vBxA[4] = {}, vByA[4] = {}, vBzA[4] = {};
+    alignas(16) float wBxA[4] = {}, wByA[4] = {}, wBzA[4] = {};
+    alignas(16) float forceVnA[4] = {}, restA[4] = {}, cumCorrA[4] = {}, closingGravA[4] = {};
+
+    SolverData* sAs[4] = {};
+    SolverData* sBs[4] = {};
+    bool suppressWake[4] = {};
+    bool recentWake[4] = {};
+    int maxPts = 0;
+
+    for (int k = 0; k < 4; ++k) {
+        ContactConstraint* c = batch[k];
+        if (!c || !c->a || !c->b || c->pointCount <= 0) continue;
+        c->buildTangentBasis();
+        maxPts = std::max(maxPts, c->pointCount);
+
+        sAs[k] = static_cast<SolverData*>(c->context.a);
+        sBs[k] = static_cast<SolverData*>(c->context.b);
+        nxA[k] = c->normal.x; nyA[k] = c->normal.y; nzA[k] = c->normal.z;
+        t1xA[k] = c->tangent1.x; t1yA[k] = c->tangent1.y; t1zA[k] = c->tangent1.z;
+        t2xA[k] = c->tangent2.x; t2yA[k] = c->tangent2.y; t2zA[k] = c->tangent2.z;
+
+        imAA[k] = sAs[k] ? sAs[k]->im : c->a->getInverseMass();
+        imBA[k] = sBs[k] ? sBs[k]->im : c->b->getInverseMass();
+        SymMat3 invIA = sAs[k] ? sAs[k]->invI : c->a->getWorldInverseInertia();
+        SymMat3 invIB = sBs[k] ? sBs[k]->invI : c->b->getWorldInverseInertia();
+        iAxxA[k] = invIA.xx; iAyyA[k] = invIA.yy; iAzzA[k] = invIA.zz;
+        iAxyA[k] = invIA.xy; iAxzA[k] = invIA.xz; iAyzA[k] = invIA.yz;
+        iBxxA[k] = invIB.xx; iByyA[k] = invIB.yy; iBzzA[k] = invIB.zz;
+        iBxyA[k] = invIB.xy; iBxzA[k] = invIB.xz; iByzA[k] = invIB.yz;
+
+        Vec3 pA = c->a->getPosition();
+        Vec3 pB = c->b->getPosition();
+        posAxA[k] = pA.x; posAyA[k] = pA.y; posAzA[k] = pA.z;
+        posBxA[k] = pB.x; posByA[k] = pB.y; posBzA[k] = pB.z;
+
+        Vec3 vA = sAs[k] ? sAs[k]->v : c->a->getVelocity();
+        Vec3 wA = sAs[k] ? sAs[k]->w : c->a->getAngularVelocity();
+        Vec3 vB = sBs[k] ? sBs[k]->v : c->b->getVelocity();
+        Vec3 wB = sBs[k] ? sBs[k]->w : c->b->getAngularVelocity();
+        vAxA[k] = vA.x; vAyA[k] = vA.y; vAzA[k] = vA.z;
+        wAxA[k] = wA.x; wAyA[k] = wA.y; wAzA[k] = wA.z;
+        vBxA[k] = vB.x; vByA[k] = vB.y; vBzA[k] = vB.z;
+        wBxA[k] = wB.x; wByA[k] = wB.y; wBzA[k] = wB.z;
+
+        forceVnA[k] = (c->b->getForceVelocity() - c->a->getForceVelocity()).dot(c->normal);
+        restA[k] = c->restitution;
+        int posIters = c->a->world.positionIterations;
+        cumCorrA[k] = (posIters > 0) ? (1.0f - std::pow(1.0f - BAUMGARTE_FACTOR, static_cast<float>(posIters))) : 0.0f;
+
+        float scaleA = imAA[k] > 0.0f ? c->a->getGravityScale() : 0.0f;
+        float scaleB = imBA[k] > 0.0f ? c->b->getGravityScale() : 0.0f;
+        closingGravA[k] = (scaleA - scaleB) * c->a->world.getGravity().dot(c->normal) * dt;
+        suppressWake[k] = suppressBounceOnSupportedWake(*c);
+        recentWake[k] = contactRecentlyAwakened(*c);
+    }
+
+    if (maxPts == 0) return;
+
+    V128 nx = v128_load_f32(nxA), ny = v128_load_f32(nyA), nz = v128_load_f32(nzA);
+    V128 t1x = v128_load_f32(t1xA), t1y = v128_load_f32(t1yA), t1z = v128_load_f32(t1zA);
+    V128 t2x = v128_load_f32(t2xA), t2y = v128_load_f32(t2yA), t2z = v128_load_f32(t2zA);
+    V128 imA = v128_load_f32(imAA), imB = v128_load_f32(imBA);
+    V128 imSum = v128_add_f32(imA, imB);
+    V128 iAxx = v128_load_f32(iAxxA), iAyy = v128_load_f32(iAyyA), iAzz = v128_load_f32(iAzzA);
+    V128 iAxy = v128_load_f32(iAxyA), iAxz = v128_load_f32(iAxzA), iAyz = v128_load_f32(iAyzA);
+    V128 iBxx = v128_load_f32(iBxxA), iByy = v128_load_f32(iByyA), iBzz = v128_load_f32(iBzzA);
+    V128 iBxy = v128_load_f32(iBxyA), iBxz = v128_load_f32(iBxzA), iByz = v128_load_f32(iByzA);
+    V128 posAx = v128_load_f32(posAxA), posAy = v128_load_f32(posAyA), posAz = v128_load_f32(posAzA);
+    V128 posBx = v128_load_f32(posBxA), posBy = v128_load_f32(posByA), posBz = v128_load_f32(posBzA);
+    V128 vAx = v128_load_f32(vAxA), vAy = v128_load_f32(vAyA), vAz = v128_load_f32(vAzA);
+    V128 wAx = v128_load_f32(wAxA), wAy = v128_load_f32(wAyA), wAz = v128_load_f32(wAzA);
+    V128 vBx = v128_load_f32(vBxA), vBy = v128_load_f32(vByA), vBz = v128_load_f32(vBzA);
+    V128 wBx = v128_load_f32(wBxA), wBy = v128_load_f32(wByA), wBz = v128_load_f32(wBzA);
+    const V128 vEps = v128_splat_f32(1e-6f);
+    const V128 vOne = v128_splat_f32(1.0f);
+    const V128 vZero = v128_splat_f32(0.0f);
+
+#ifdef GEARBOX_DISABLE_KRB
+    const bool useKrb = false;
+#else
+    const bool useKrb = enableKrb;
+#endif
+
+    // Note: keep original initial velocities for vn computation across manifold points (matches scalar preSolve!)
+    V128 curVAx = vAx, curVAy = vAy, curVAz = vAz;
+    V128 curWAx = wAx, curWAy = wAy, curWAz = wAz;
+    V128 curVBx = vBx, curVBy = vBy, curVBz = vBz;
+    V128 curWBx = wBx, curWBy = wBy, curWBz = wBz;
+
+    for (int p = 0; p < maxPts; ++p) {
+        alignas(16) float ptxA[4] = {}, ptyA[4] = {}, ptzA[4] = {};
+        for (int k = 0; k < 4; ++k) {
+            if (batch[k] && p < batch[k]->pointCount) {
+                ptxA[k] = batch[k]->points[p].point.x;
+                ptyA[k] = batch[k]->points[p].point.y;
+                ptzA[k] = batch[k]->points[p].point.z;
+            }
+        }
+        V128 ptx = v128_load_f32(ptxA), pty = v128_load_f32(ptyA), ptz = v128_load_f32(ptzA);
+        V128 rAx = v128_sub_f32(ptx, posAx), rAy = v128_sub_f32(pty, posAy), rAz = v128_sub_f32(ptz, posAz);
+        V128 rBx = v128_sub_f32(ptx, posBx), rBy = v128_sub_f32(pty, posBy), rBz = v128_sub_f32(ptz, posBz);
+
+        V128 kN = v128_add_f32(imSum, v128_add_f32(
+            simdAngEffMass(rAx, rAy, rAz, nx, ny, nz, iAxx, iAyy, iAzz, iAxy, iAxz, iAyz),
+            simdAngEffMass(rBx, rBy, rBz, nx, ny, nz, iBxx, iByy, iBzz, iBxy, iBxz, iByz)));
+        V128 kT1 = v128_add_f32(imSum, v128_add_f32(
+            simdAngEffMass(rAx, rAy, rAz, t1x, t1y, t1z, iAxx, iAyy, iAzz, iAxy, iAxz, iAyz),
+            simdAngEffMass(rBx, rBy, rBz, t1x, t1y, t1z, iBxx, iByy, iBzz, iBxy, iBxz, iByz)));
+        V128 kT2 = v128_add_f32(imSum, v128_add_f32(
+            simdAngEffMass(rAx, rAy, rAz, t2x, t2y, t2z, iAxx, iAyy, iAzz, iAxy, iAxz, iAyz),
+            simdAngEffMass(rBx, rBy, rBz, t2x, t2y, t2z, iBxx, iByy, iBzz, iBxy, iBxz, iByz)));
+
+        V128 nm = v128_select(v128_gt_f32(kN, vEps), v128_div_f32(vOne, kN), vZero);
+        V128 tm1 = v128_select(v128_gt_f32(kT1, vEps), v128_div_f32(vOne, kT1), vZero);
+        V128 tm2 = v128_select(v128_gt_f32(kT2, vEps), v128_div_f32(vOne, kT2), vZero);
+
+        V128 dvx = v128_sub_f32(v128_add_f32(vBx, v128_cross3_x(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAx, v128_cross3_x(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 dvy = v128_sub_f32(v128_add_f32(vBy, v128_cross3_y(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAy, v128_cross3_y(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 dvz = v128_sub_f32(v128_add_f32(vBz, v128_cross3_z(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAz, v128_cross3_z(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 vnV = v128_dot3_f32(dvx, dvy, dvz, nx, ny, nz);
+
+        alignas(16) float rAxO[4], rAyO[4], rAzO[4], rBxO[4], rByO[4], rBzO[4];
+        alignas(16) float nmO[4], tm1O[4], tm2O[4], vnO[4];
+        v128_store_f32(rAxO, rAx); v128_store_f32(rAyO, rAy); v128_store_f32(rAzO, rAz);
+        v128_store_f32(rBxO, rBx); v128_store_f32(rByO, rBy); v128_store_f32(rBzO, rBz);
+        v128_store_f32(nmO, nm); v128_store_f32(tm1O, tm1); v128_store_f32(tm2O, tm2);
+        v128_store_f32(vnO, vnV);
+
+        alignas(16) float wsNA[4] = {}, wsT1A[4] = {}, wsT2A[4] = {};
+        for (int k = 0; k < 4; ++k) {
+            ContactConstraint* c = batch[k];
+            if (!c || p >= c->pointCount) continue;
+            ContactPoint& cp = c->points[p];
+            cp.rA = {rAxO[k], rAyO[k], rAzO[k]};
+            cp.rB = {rBxO[k], rByO[k], rBzO[k]};
+            cp.normalMass = nmO[k];
+            cp.tangentMass1 = tm1O[k];
+            cp.tangentMass2 = tm2O[k];
+            cp.krbPositionScale = 1.0f;
+
+            float vn = vnO[k];
+            bool shouldBounce = false;
+            if (useKrb) {
+                float relativeVn = vn - forceVnA[k];
+                float vBounce = -restA[k] * relativeVn;
+                shouldBounce = enableRestitution &&
+                    (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+                if (suppressWake[k]) shouldBounce = false;
+                if (shouldBounce) {
+                    float expectedDisp = 0.0f;
+                    if (cp.depth > 0.0f && enablePenetration) {
+                        float depthAfterVel = std::max(0.0f, (cp.depth - PENETRATION_SLOP) - vBounce * dt);
+                        expectedDisp = std::min(depthAfterVel, MAX_POSITION_CORRECTION) * cumCorrA[k];
+                    }
+                    float accVn = (dt > 0.0f) ? (forceVnA[k] / dt) : 0.0f;
+                    float vSurfSq = relativeVn * relativeVn + 2.0f * accVn * expectedDisp;
+                    float vFinal = restA[k] * std::sqrt(std::max(0.0f, vSurfSq));
+                    cp.bias = (cp.depth < 0.0f) ? -std::max(vFinal, cp.depth / dt) : -vFinal;
+                } else {
+                    if (cp.depth < 0.0f) {
+                        cp.bias = suppressWake[k] ? 0.0f : (-cp.depth / dt);
+                    } else {
+                        cp.bias = 0.0f;
+                        if (cp.depth > 0.0f && enablePenetration && recentWake[k]) {
+                            float expectedDisp = std::min(std::max(0.0f, cp.depth - PENETRATION_SLOP), MAX_POSITION_CORRECTION) * cumCorrA[k];
+                            cp.krbPositionScale = krbRestingPositionScale(relativeVn, forceVnA[k], expectedDisp, dt);
+                        }
+                    }
+                }
+                if (suppressWake[k] && cp.depth > 0.0f) cp.krbPositionScale = 0.0f;
+            } else {
+                float relativeVn = vn;
+                shouldBounce = enableRestitution &&
+                    (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+                float launchSpeed = restA[k] * std::max(0.0f, -relativeVn);
+                if (launchSpeed > 0.0f && launchSpeed <= closingGravA[k]) shouldBounce = false;
+                if (suppressWake[k]) shouldBounce = false;
+                if (shouldBounce) {
+                    cp.bias = (cp.depth < 0.0f) ? -std::max(launchSpeed, cp.depth / dt) : -launchSpeed;
+                } else {
+                    cp.bias = (cp.depth < 0.0f) ? (suppressWake[k] ? 0.0f : (-cp.depth / dt)) : 0.0f;
+                }
+            }
+
+            if (cp.depth < 0.0f || !enableFriction) {
+                cp.tangentImpulse1 = 0.0f;
+                cp.tangentImpulse2 = 0.0f;
+            }
+            if (sAs[k] && sBs[k] && cp.depth >= 0.0f && !shouldBounce) {
+                wsNA[k] = cp.normalImpulse;
+                wsT1A[k] = cp.tangentImpulse1;
+                wsT2A[k] = cp.tangentImpulse2;
+            } else if (shouldBounce || cp.depth < 0.0f) {
+                cp.normalImpulse = 0.0f;
+                cp.tangentImpulse1 = 0.0f;
+                cp.tangentImpulse2 = 0.0f;
+            }
+        }
+
+        // Vectorized warm-start impulse application
+        V128 wsN = v128_load_f32(wsNA), wsT1 = v128_load_f32(wsT1A), wsT2 = v128_load_f32(wsT2A);
+        V128 Px = v128_add_f32(v128_mul_f32(nx, wsN), v128_add_f32(v128_mul_f32(t1x, wsT1), v128_mul_f32(t2x, wsT2)));
+        V128 Py = v128_add_f32(v128_mul_f32(ny, wsN), v128_add_f32(v128_mul_f32(t1y, wsT1), v128_mul_f32(t2y, wsT2)));
+        V128 Pz = v128_add_f32(v128_mul_f32(nz, wsN), v128_add_f32(v128_mul_f32(t1z, wsT1), v128_mul_f32(t2z, wsT2)));
+
+        curVAx = v128_sub_f32(curVAx, v128_mul_f32(Px, imA));
+        curVAy = v128_sub_f32(curVAy, v128_mul_f32(Py, imA));
+        curVAz = v128_sub_f32(curVAz, v128_mul_f32(Pz, imA));
+        V128 tAx = v128_cross3_x(rAx, rAy, rAz, Px, Py, Pz);
+        V128 tAy = v128_cross3_y(rAx, rAy, rAz, Px, Py, Pz);
+        V128 tAz = v128_cross3_z(rAx, rAy, rAz, Px, Py, Pz);
+        V128 dwAx, dwAy, dwAz;
+        simdSymMat3Mul(iAxx, iAyy, iAzz, iAxy, iAxz, iAyz, tAx, tAy, tAz, dwAx, dwAy, dwAz);
+        curWAx = v128_sub_f32(curWAx, dwAx);
+        curWAy = v128_sub_f32(curWAy, dwAy);
+        curWAz = v128_sub_f32(curWAz, dwAz);
+
+        curVBx = v128_add_f32(curVBx, v128_mul_f32(Px, imB));
+        curVBy = v128_add_f32(curVBy, v128_mul_f32(Py, imB));
+        curVBz = v128_add_f32(curVBz, v128_mul_f32(Pz, imB));
+        V128 tBx = v128_cross3_x(rBx, rBy, rBz, Px, Py, Pz);
+        V128 tBy = v128_cross3_y(rBx, rBy, rBz, Px, Py, Pz);
+        V128 tBz = v128_cross3_z(rBx, rBy, rBz, Px, Py, Pz);
+        V128 dwBx, dwBy, dwBz;
+        simdSymMat3Mul(iBxx, iByy, iBzz, iBxy, iBxz, iByz, tBx, tBy, tBz, dwBx, dwBy, dwBz);
+        curWBx = v128_add_f32(curWBx, dwBx);
+        curWBy = v128_add_f32(curWBy, dwBy);
+        curWBz = v128_add_f32(curWBz, dwBz);
+    }
+
+    alignas(16) float outVAx[4], outVAy[4], outVAz[4], outWAx[4], outWAy[4], outWAz[4];
+    alignas(16) float outVBx[4], outVBy[4], outVBz[4], outWBx[4], outWBy[4], outWBz[4];
+    v128_store_f32(outVAx, curVAx); v128_store_f32(outVAy, curVAy); v128_store_f32(outVAz, curVAz);
+    v128_store_f32(outWAx, curWAx); v128_store_f32(outWAy, curWAy); v128_store_f32(outWAz, curWAz);
+    v128_store_f32(outVBx, curVBx); v128_store_f32(outVBy, curVBy); v128_store_f32(outVBz, curVBz);
+    v128_store_f32(outWBx, curWBx); v128_store_f32(outWBy, curWBy); v128_store_f32(outWBz, curWBz);
+
+    for (int k = 0; k < 4; ++k) {
+        if (!batch[k]) continue;
+        if (sAs[k] && sAs[k]->im > 0.0f) {
+            sAs[k]->v = {outVAx[k], outVAy[k], outVAz[k]};
+            sAs[k]->w = {outWAx[k], outWAy[k], outWAz[k]};
+        }
+        if (sBs[k] && sBs[k]->im > 0.0f) {
+            sBs[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
+            sBs[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
+        }
     }
 }
 
 void ContactConstraint::solveFastSIMD(ContactConstraint** batch) {
-    // STUB: 4-wide Highway SIMD velocity solve across graph-colored independent contacts.
-    for (int i = 0; i < 4; ++i) {
-        if (batch[i]) batch[i]->solveFast();
+    // 4-wide Highway SIMD PGS normal + 2-axis coupled friction cone solve.
+    alignas(16) float nxA[4] = {}, nyA[4] = {}, nzA[4] = {};
+    alignas(16) float t1xA[4] = {}, t1yA[4] = {}, t1zA[4] = {};
+    alignas(16) float t2xA[4] = {}, t2yA[4] = {}, t2zA[4] = {};
+    alignas(16) float imAA[4] = {}, imBA[4] = {};
+    alignas(16) float iAxxA[4] = {}, iAyyA[4] = {}, iAzzA[4] = {}, iAxyA[4] = {}, iAxzA[4] = {}, iAyzA[4] = {};
+    alignas(16) float iBxxA[4] = {}, iByyA[4] = {}, iBzzA[4] = {}, iBxyA[4] = {}, iBxzA[4] = {}, iByzA[4] = {};
+    alignas(16) float vAxA[4] = {}, vAyA[4] = {}, vAzA[4] = {};
+    alignas(16) float wAxA[4] = {}, wAyA[4] = {}, wAzA[4] = {};
+    alignas(16) float vBxA[4] = {}, vByA[4] = {}, vBzA[4] = {};
+    alignas(16) float wBxA[4] = {}, wByA[4] = {}, wBzA[4] = {};
+    alignas(16) float sFricA[4] = {}, kFricA[4] = {};
+
+    SolverData* sAs[4] = {};
+    SolverData* sBs[4] = {};
+    int maxPts = 0;
+    bool enableFriction = false;
+
+    for (int k = 0; k < 4; ++k) {
+        ContactConstraint* c = batch[k];
+        if (!c || !c->context.a || !c->context.b || c->pointCount <= 0) continue;
+        sAs[k] = static_cast<SolverData*>(c->context.a);
+        sBs[k] = static_cast<SolverData*>(c->context.b);
+        maxPts = std::max(maxPts, c->pointCount);
+
+        bool fric = c->a ? c->a->world.hasFriction : true;
+        if (fric) enableFriction = true;
+
+        nxA[k] = c->normal.x; nyA[k] = c->normal.y; nzA[k] = c->normal.z;
+        t1xA[k] = c->tangent1.x; t1yA[k] = c->tangent1.y; t1zA[k] = c->tangent1.z;
+        t2xA[k] = c->tangent2.x; t2yA[k] = c->tangent2.y; t2zA[k] = c->tangent2.z;
+        sFricA[k] = fric ? c->staticFriction : 0.0f;
+        kFricA[k] = fric ? c->kineticFriction : 0.0f;
+
+        imAA[k] = sAs[k]->im;
+        imBA[k] = sBs[k]->im;
+        iAxxA[k] = sAs[k]->invI.xx; iAyyA[k] = sAs[k]->invI.yy; iAzzA[k] = sAs[k]->invI.zz;
+        iAxyA[k] = sAs[k]->invI.xy; iAxzA[k] = sAs[k]->invI.xz; iAyzA[k] = sAs[k]->invI.yz;
+        iBxxA[k] = sBs[k]->invI.xx; iByyA[k] = sBs[k]->invI.yy; iBzzA[k] = sBs[k]->invI.zz;
+        iBxyA[k] = sBs[k]->invI.xy; iBxzA[k] = sBs[k]->invI.xz; iByzA[k] = sBs[k]->invI.yz;
+
+        vAxA[k] = sAs[k]->v.x; vAyA[k] = sAs[k]->v.y; vAzA[k] = sAs[k]->v.z;
+        wAxA[k] = sAs[k]->w.x; wAyA[k] = sAs[k]->w.y; wAzA[k] = sAs[k]->w.z;
+        vBxA[k] = sBs[k]->v.x; vByA[k] = sBs[k]->v.y; vBzA[k] = sBs[k]->v.z;
+        wBxA[k] = sBs[k]->w.x; wByA[k] = sBs[k]->w.y; wBzA[k] = sBs[k]->w.z;
+    }
+
+    if (maxPts == 0) return;
+
+    V128 nx = v128_load_f32(nxA), ny = v128_load_f32(nyA), nz = v128_load_f32(nzA);
+    V128 t1x = v128_load_f32(t1xA), t1y = v128_load_f32(t1yA), t1z = v128_load_f32(t1zA);
+    V128 t2x = v128_load_f32(t2xA), t2y = v128_load_f32(t2yA), t2z = v128_load_f32(t2zA);
+    V128 imA = v128_load_f32(imAA), imB = v128_load_f32(imBA);
+    V128 iAxx = v128_load_f32(iAxxA), iAyy = v128_load_f32(iAyyA), iAzz = v128_load_f32(iAzzA);
+    V128 iAxy = v128_load_f32(iAxyA), iAxz = v128_load_f32(iAxzA), iAyz = v128_load_f32(iAyzA);
+    V128 iBxx = v128_load_f32(iBxxA), iByy = v128_load_f32(iByyA), iBzz = v128_load_f32(iBzzA);
+    V128 iBxy = v128_load_f32(iBxyA), iBxz = v128_load_f32(iBxzA), iByz = v128_load_f32(iByzA);
+    V128 vAx = v128_load_f32(vAxA), vAy = v128_load_f32(vAyA), vAz = v128_load_f32(vAzA);
+    V128 wAx = v128_load_f32(wAxA), wAy = v128_load_f32(wAyA), wAz = v128_load_f32(wAzA);
+    V128 vBx = v128_load_f32(vBxA), vBy = v128_load_f32(vByA), vBz = v128_load_f32(vBzA);
+    V128 wBx = v128_load_f32(wBxA), wBy = v128_load_f32(wByA), wBz = v128_load_f32(wBzA);
+    V128 sFric = v128_load_f32(sFricA), kFric = v128_load_f32(kFricA);
+
+    const V128 vZero = v128_splat_f32(0.0f);
+    const V128 vEps = v128_splat_f32(1e-12f);
+
+    for (int p = 0; p < maxPts; ++p) {
+        alignas(16) float rAxA[4] = {}, rAyA[4] = {}, rAzA[4] = {};
+        alignas(16) float rBxA[4] = {}, rByA[4] = {}, rBzA[4] = {};
+        alignas(16) float nmA[4] = {}, tm1A[4] = {}, tm2A[4] = {};
+        alignas(16) float biasA[4] = {}, depthA[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+        alignas(16) float nImpA[4] = {}, t1ImpA[4] = {}, t2ImpA[4] = {};
+        alignas(16) float actA[4] = {};
+
+        for (int k = 0; k < 4; ++k) {
+            ContactConstraint* c = batch[k];
+            if (!c || !sAs[k] || !sBs[k] || p >= c->pointCount) continue;
+            const ContactPoint& cp = c->points[p];
+            actA[k] = 1.0f;
+            rAxA[k] = cp.rA.x; rAyA[k] = cp.rA.y; rAzA[k] = cp.rA.z;
+            rBxA[k] = cp.rB.x; rByA[k] = cp.rB.y; rBzA[k] = cp.rB.z;
+            nmA[k] = cp.normalMass;
+            tm1A[k] = cp.tangentMass1;
+            tm2A[k] = cp.tangentMass2;
+            biasA[k] = cp.bias;
+            depthA[k] = cp.depth;
+            nImpA[k] = cp.normalImpulse;
+            t1ImpA[k] = cp.tangentImpulse1;
+            t2ImpA[k] = cp.tangentImpulse2;
+        }
+
+        V128 active = v128_gt_f32(v128_load_f32(actA), vZero);
+        V128 rAx = v128_load_f32(rAxA), rAy = v128_load_f32(rAyA), rAz = v128_load_f32(rAzA);
+        V128 rBx = v128_load_f32(rBxA), rBy = v128_load_f32(rByA), rBz = v128_load_f32(rBzA);
+        V128 nm = v128_load_f32(nmA), tm1 = v128_load_f32(tm1A), tm2 = v128_load_f32(tm2A);
+        V128 bias = v128_load_f32(biasA), depth = v128_load_f32(depthA);
+        V128 oldN = v128_load_f32(nImpA), oldT1 = v128_load_f32(t1ImpA), oldT2 = v128_load_f32(t2ImpA);
+
+        // 1. Normal impulse
+        V128 dvx = v128_sub_f32(v128_add_f32(vBx, v128_cross3_x(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAx, v128_cross3_x(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 dvy = v128_sub_f32(v128_add_f32(vBy, v128_cross3_y(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAy, v128_cross3_y(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 dvz = v128_sub_f32(v128_add_f32(vBz, v128_cross3_z(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                v128_add_f32(vAz, v128_cross3_z(wAx, wAy, wAz, rAx, rAy, rAz)));
+        V128 vn = v128_dot3_f32(dvx, dvy, dvz, nx, ny, nz);
+        V128 dLambda = v128_mul_f32(v128_neg_f32(v128_add_f32(vn, bias)), nm);
+        V128 newN = v128_max_f32(vZero, v128_add_f32(oldN, dLambda));
+        V128 applyN = v128_select(active, v128_sub_f32(newN, oldN), vZero);
+
+        V128 Pnx = v128_mul_f32(nx, applyN), Pny = v128_mul_f32(ny, applyN), Pnz = v128_mul_f32(nz, applyN);
+        vAx = v128_sub_f32(vAx, v128_mul_f32(Pnx, imA));
+        vAy = v128_sub_f32(vAy, v128_mul_f32(Pny, imA));
+        vAz = v128_sub_f32(vAz, v128_mul_f32(Pnz, imA));
+        V128 dwAx, dwAy, dwAz;
+        simdSymMat3Mul(iAxx, iAyy, iAzz, iAxy, iAxz, iAyz,
+                       v128_cross3_x(rAx, rAy, rAz, Pnx, Pny, Pnz),
+                       v128_cross3_y(rAx, rAy, rAz, Pnx, Pny, Pnz),
+                       v128_cross3_z(rAx, rAy, rAz, Pnx, Pny, Pnz),
+                       dwAx, dwAy, dwAz);
+        wAx = v128_sub_f32(wAx, dwAx);
+        wAy = v128_sub_f32(wAy, dwAy);
+        wAz = v128_sub_f32(wAz, dwAz);
+
+        vBx = v128_add_f32(vBx, v128_mul_f32(Pnx, imB));
+        vBy = v128_add_f32(vBy, v128_mul_f32(Pny, imB));
+        vBz = v128_add_f32(vBz, v128_mul_f32(Pnz, imB));
+        V128 dwBx, dwBy, dwBz;
+        simdSymMat3Mul(iBxx, iByy, iBzz, iBxy, iBxz, iByz,
+                       v128_cross3_x(rBx, rBy, rBz, Pnx, Pny, Pnz),
+                       v128_cross3_y(rBx, rBy, rBz, Pnx, Pny, Pnz),
+                       v128_cross3_z(rBx, rBy, rBz, Pnx, Pny, Pnz),
+                       dwBx, dwBy, dwBz);
+        wBx = v128_add_f32(wBx, dwBx);
+        wBy = v128_add_f32(wBy, dwBy);
+        wBz = v128_add_f32(wBz, dwBz);
+
+        // 2. Coupled 2-axis Coulomb friction cone
+        V128 newT1 = oldT1;
+        V128 newT2 = oldT2;
+        if (enableFriction) {
+            V128 fricMask = v128_and(active,
+                v128_and(v128_ge_f32(depth, vZero),
+                         v128_and(v128_gt_f32(sFric, vZero), v128_gt_f32(newN, vZero))));
+            if (v128_any_true(fricMask)) {
+                dvx = v128_sub_f32(v128_add_f32(vBx, v128_cross3_x(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                   v128_add_f32(vAx, v128_cross3_x(wAx, wAy, wAz, rAx, rAy, rAz)));
+                dvy = v128_sub_f32(v128_add_f32(vBy, v128_cross3_y(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                   v128_add_f32(vAy, v128_cross3_y(wAx, wAy, wAz, rAx, rAy, rAz)));
+                dvz = v128_sub_f32(v128_add_f32(vBz, v128_cross3_z(wBx, wBy, wBz, rBx, rBy, rBz)),
+                                   v128_add_f32(vAz, v128_cross3_z(wAx, wAy, wAz, rAx, rAy, rAz)));
+
+                V128 vt1 = v128_dot3_f32(dvx, dvy, dvz, t1x, t1y, t1z);
+                V128 vt2 = v128_dot3_f32(dvx, dvy, dvz, t2x, t2y, t2z);
+                V128 candT1 = v128_sub_f32(oldT1, v128_mul_f32(vt1, tm1));
+                V128 candT2 = v128_sub_f32(oldT2, v128_mul_f32(vt2, tm2));
+
+                V128 maxS = v128_mul_f32(sFric, newN);
+                V128 magSq = v128_add_f32(v128_mul_f32(candT1, candT1), v128_mul_f32(candT2, candT2));
+                V128 over = v128_gt_f32(magSq, v128_mul_f32(maxS, maxS));
+                V128 scale = v128_div_f32(v128_mul_f32(kFric, newN), v128_sqrt_f32(v128_max_f32(magSq, vEps)));
+
+                V128 clampedT1 = v128_select(over, v128_mul_f32(candT1, scale), candT1);
+                V128 clampedT2 = v128_select(over, v128_mul_f32(candT2, scale), candT2);
+                newT1 = v128_select(fricMask, clampedT1, oldT1);
+                newT2 = v128_select(fricMask, clampedT2, oldT2);
+
+                V128 applyT1 = v128_sub_f32(newT1, oldT1);
+                V128 applyT2 = v128_sub_f32(newT2, oldT2);
+                V128 Ptx = v128_add_f32(v128_mul_f32(t1x, applyT1), v128_mul_f32(t2x, applyT2));
+                V128 Pty = v128_add_f32(v128_mul_f32(t1y, applyT1), v128_mul_f32(t2y, applyT2));
+                V128 Ptz = v128_add_f32(v128_mul_f32(t1z, applyT1), v128_mul_f32(t2z, applyT2));
+
+                vAx = v128_sub_f32(vAx, v128_mul_f32(Ptx, imA));
+                vAy = v128_sub_f32(vAy, v128_mul_f32(Pty, imA));
+                vAz = v128_sub_f32(vAz, v128_mul_f32(Ptz, imA));
+                simdSymMat3Mul(iAxx, iAyy, iAzz, iAxy, iAxz, iAyz,
+                               v128_cross3_x(rAx, rAy, rAz, Ptx, Pty, Ptz),
+                               v128_cross3_y(rAx, rAy, rAz, Ptx, Pty, Ptz),
+                               v128_cross3_z(rAx, rAy, rAz, Ptx, Pty, Ptz),
+                               dwAx, dwAy, dwAz);
+                wAx = v128_sub_f32(wAx, dwAx);
+                wAy = v128_sub_f32(wAy, dwAy);
+                wAz = v128_sub_f32(wAz, dwAz);
+
+                vBx = v128_add_f32(vBx, v128_mul_f32(Ptx, imB));
+                vBy = v128_add_f32(vBy, v128_mul_f32(Pty, imB));
+                vBz = v128_add_f32(vBz, v128_mul_f32(Ptz, imB));
+                simdSymMat3Mul(iBxx, iByy, iBzz, iBxy, iBxz, iByz,
+                               v128_cross3_x(rBx, rBy, rBz, Ptx, Pty, Ptz),
+                               v128_cross3_y(rBx, rBy, rBz, Ptx, Pty, Ptz),
+                               v128_cross3_z(rBx, rBy, rBz, Ptx, Pty, Ptz),
+                               dwBx, dwBy, dwBz);
+                wBx = v128_add_f32(wBx, dwBx);
+                wBy = v128_add_f32(wBy, dwBy);
+                wBz = v128_add_f32(wBz, dwBz);
+            }
+        }
+
+        alignas(16) float outN[4], outT1[4], outT2[4];
+        v128_store_f32(outN, newN);
+        v128_store_f32(outT1, newT1);
+        v128_store_f32(outT2, newT2);
+        for (int k = 0; k < 4; ++k) {
+            if (batch[k] && sAs[k] && sBs[k] && p < batch[k]->pointCount) {
+                batch[k]->points[p].normalImpulse = outN[k];
+                batch[k]->points[p].tangentImpulse1 = outT1[k];
+                batch[k]->points[p].tangentImpulse2 = outT2[k];
+            }
+        }
+    }
+
+    alignas(16) float outVAx[4], outVAy[4], outVAz[4], outWAx[4], outWAy[4], outWAz[4];
+    alignas(16) float outVBx[4], outVBy[4], outVBz[4], outWBx[4], outWBy[4], outWBz[4];
+    v128_store_f32(outVAx, vAx); v128_store_f32(outVAy, vAy); v128_store_f32(outVAz, vAz);
+    v128_store_f32(outWAx, wAx); v128_store_f32(outWAy, wAy); v128_store_f32(outWAz, wAz);
+    v128_store_f32(outVBx, vBx); v128_store_f32(outVBy, vBy); v128_store_f32(outVBz, vBz);
+    v128_store_f32(outWBx, wBx); v128_store_f32(outWBy, wBy); v128_store_f32(outWBz, wBz);
+
+    for (int k = 0; k < 4; ++k) {
+        if (!batch[k]) continue;
+        if (sAs[k] && sAs[k]->im > 0.0f) {
+            sAs[k]->v = {outVAx[k], outVAy[k], outVAz[k]};
+            sAs[k]->w = {outWAx[k], outWAy[k], outWAz[k]};
+        }
+        if (sBs[k] && sBs[k]->im > 0.0f) {
+            sBs[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
+            sBs[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
+        }
     }
 }

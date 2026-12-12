@@ -28,14 +28,29 @@ void World::step() {
             changed = false;
             for (auto& pair : jointsMap) {
                 Joint* j = pair.second.get();
-                if (!j->bodyA || !j->bodyB) continue;
-                if (j->bodyA->isSleeping != j->bodyB->isSleeping) {
-                    if (j->bodyA->isSleeping && j->bodyA->type != ObjectType::FIXED_OBJECT) {
-                        j->bodyA->wakeUp();
-                        changed = true;
-                    } else if (j->bodyB->isSleeping && j->bodyB->type != ObjectType::FIXED_OBJECT) {
-                        j->bodyB->wakeUp();
-                        changed = true;
+                Body* connected[4] = {j->bodyA, j->bodyB, nullptr, nullptr};
+                int count = 2;
+                if (j->getType() == JointType::GEAR) {
+                    auto* gj = static_cast<GearJoint*>(j);
+                    connected[2] = gj->bodyC;
+                    connected[3] = gj->bodyD;
+                    count = 4;
+                }
+                bool anyAwake = false;
+                for (int k = 0; k < count; ++k) {
+                    Body* b = connected[k];
+                    if (b && !b->isSleeping && b->type != ObjectType::FIXED_OBJECT) {
+                        anyAwake = true;
+                        break;
+                    }
+                }
+                if (anyAwake) {
+                    for (int k = 0; k < count; ++k) {
+                        Body* b = connected[k];
+                        if (b && b->isSleeping && b->type != ObjectType::FIXED_OBJECT) {
+                            b->wakeUp();
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -202,7 +217,7 @@ void World::_syncFixturesAndBvh() {
         if (!f || !f->body) continue;
         if (f->body->isSleeping) continue;
         f->updateAabb();
-        if (f->bvhNode) {
+        if (f->bvhNode >= 0) {
             f->bvhNode = bvh.moveLeaf(f->bvhNode, f->aabb, f->getCollisionProperties());
         }
     }
@@ -210,6 +225,35 @@ void World::_syncFixturesAndBvh() {
 
 void World::_doBroadPhase() {
     broadPhasePairs.clear();
+#ifdef GEARBOX_MT
+    if (threadPool && fixturesList.size() >= 64) {
+        std::vector<Bvh::BroadphaseTask> tasks;
+        bvh.collectParallelTasks(tasks, 2);
+        if (tasks.size() > 1) {
+            std::vector<std::vector<std::pair<Fixture*, Fixture*>>> localPairs(tasks.size());
+            for (size_t t = 0; t < tasks.size(); ++t) {
+                threadPool->enqueueJob([this, &tasks, &localPairs, t]() {
+                    bvh.executeTask(tasks[t], [&localPairs, t](Fixture* fA, Fixture* fB) {
+                        localPairs[t].emplace_back(fA, fB);
+                    });
+                });
+            }
+            threadPool->wait();
+            for (const auto& lp : localPairs) {
+                for (const auto& p : lp) {
+                    broadPhasePairs.push_back(p);
+                    Fixture* fA = p.first;
+                    Fixture* fB = p.second;
+                    liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fA->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
+                    liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fB->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
+                    liveBodyIntData[GET_BODY_IDATA_INDEX(fA->body->worldIndex, BODY_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
+                    liveBodyIntData[GET_BODY_IDATA_INDEX(fB->body->worldIndex, BODY_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
+                }
+            }
+            return;
+        }
+    }
+#endif
     bvh.queryPairs([this](Fixture* fA, Fixture* fB) {
         broadPhasePairs.emplace_back(fA, fB);
         liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fA->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
@@ -221,11 +265,25 @@ void World::_doBroadPhase() {
 
 void World::_doNarrowPhase(float dt) {
     contactConstraints.clear();
+    for (Body* b : bodiesList) {
+        if (b && !b->isSleeping) b->clearContacts();
+    }
     for (const auto& pair : broadPhasePairs) {
         Fixture* fA = pair.first;
         Fixture* fB = pair.second;
         if (collisionSolver.solvePair(fA, fB, dt, contactConstraints)) {
-            currentPairs.insert({fA->id, fB->id});
+            int idA = std::min(fA->id, fB->id);
+            int idB = std::max(fA->id, fB->id);
+            currentPairs.insert({idA, idB});
+            // Wake sleeping dynamic body if touched by an awake non-static body
+            if (fA->body->isSleeping && !fB->body->isSleeping && fB->body->type != ObjectType::FIXED_OBJECT) {
+                fA->body->wakeUp();
+            }
+            if (fB->body->isSleeping && !fA->body->isSleeping && fA->body->type != ObjectType::FIXED_OBJECT) {
+                fB->body->wakeUp();
+            }
+            fA->body->addContact(fB->body);
+            fB->body->addContact(fA->body);
             liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fA->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_PHYSICAL_COLLISION;
             liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fB->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_PHYSICAL_COLLISION;
             liveBodyIntData[GET_BODY_IDATA_INDEX(fA->body->worldIndex, BODY_IDATA_FLAGS)] |= HAS_PHYSICAL_COLLISION;
@@ -234,61 +292,266 @@ void World::_doNarrowPhase(float dt) {
     }
 }
 
+namespace {
+
+void colorIslandContacts(Island& island, int bodyCount) {
+    island.contactBatches.clear();
+    if (island.contacts.empty()) return;
+
+    // Greedy graph coloring: two contacts conflict if they share any dynamic body.
+    std::vector<std::vector<ContactConstraint*>> colors;
+    std::vector<std::vector<int>> colorUsedStamp;
+    std::vector<int> bodyStamp(bodyCount, -1);
+
+    for (ContactConstraint* c : island.contacts) {
+        int idxA = (c->a && c->a->type == ObjectType::DYNAMIC_OBJECT) ? c->a->worldIndex : -1;
+        int idxB = (c->b && c->b->type == ObjectType::DYNAMIC_OBJECT) ? c->b->worldIndex : -1;
+
+        int chosen = -1;
+        for (int col = 0; col < static_cast<int>(colors.size()); ++col) {
+            bool conflict = false;
+            if (idxA >= 0 && colorUsedStamp[col][idxA] == 1) conflict = true;
+            if (idxB >= 0 && colorUsedStamp[col][idxB] == 1) conflict = true;
+            if (!conflict) {
+                chosen = col;
+                break;
+            }
+        }
+        if (chosen < 0) {
+            chosen = static_cast<int>(colors.size());
+            colors.emplace_back();
+            colorUsedStamp.emplace_back(bodyCount, 0);
+        }
+        colors[chosen].push_back(c);
+        if (idxA >= 0) colorUsedStamp[chosen][idxA] = 1;
+        if (idxB >= 0) colorUsedStamp[chosen][idxB] = 1;
+    }
+
+    for (auto& colorGroup : colors) {
+        for (size_t i = 0; i < colorGroup.size(); i += 4) {
+            std::vector<ContactConstraint*> batch;
+            batch.reserve(4);
+            for (size_t k = 0; k < 4 && (i + k) < colorGroup.size(); ++k) {
+                batch.push_back(colorGroup[i + k]);
+            }
+            island.contactBatches.push_back(std::move(batch));
+        }
+    }
+}
+
+} // namespace
+
 void World::_buildAndSolveIslands(float dt) {
-    // Load hot SolverData for awake bodies
     const int bodyCount = static_cast<int>(bodiesList.size());
+    if (bodyCount == 0) return;
+
+    // Load hot SolverData for all bodies
     for (int i = 0; i < bodyCount; ++i) {
         solverBodies[i] = bodiesList[i]->getSolverData();
     }
 
-    // Build a single starter island (to be split into DFS islands + graph-colored SIMD batches)
-    if (islandScratch.empty()) islandScratch.emplace_back();
-    Island& island = islandScratch[0];
-    island.clear();
-
-    for (Body* b : bodiesList) {
-        if (!b->isSleeping && b->type != ObjectType::FIXED_OBJECT) {
-            island.bodies.push_back(b);
-        }
-    }
+    // Build per-body contact & joint adjacency for DFS island splitting
+    std::vector<std::vector<ContactConstraint*>> bodyContacts(bodyCount);
     for (auto& c : contactConstraints) {
+        c.inIsland = false;
         c.context.a = &solverBodies[c.a->worldIndex];
         c.context.b = &solverBodies[c.b->worldIndex];
-        island.contacts.push_back(&c);
+        if (c.a->type == ObjectType::DYNAMIC_OBJECT) bodyContacts[c.a->worldIndex].push_back(&c);
+        if (c.b->type == ObjectType::DYNAMIC_OBJECT) bodyContacts[c.b->worldIndex].push_back(&c);
     }
+
+    std::vector<std::vector<Joint*>> bodyJoints(bodyCount);
     for (auto& pair : jointsMap) {
         Joint* j = pair.second.get();
-        if (j->bodyA) j->context.a = &solverBodies[j->bodyA->worldIndex];
-        if (j->bodyB) j->context.b = &solverBodies[j->bodyB->worldIndex];
-        island.joints.push_back(j);
-    }
-
-    _solveIsland(island, dt);
-    _integratePositionsSIMD(dt);
-
-    // Position correction iterations
-    if (hasPenetrationResolution) {
-        for (int iter = 0; iter < positionIterations; ++iter) {
-            for (Joint* j : island.joints) j->solvePosition();
-            for (ContactConstraint* c : island.contacts) c->solvePosition();
+        j->inIsland = false;
+        if (j->bodyA) {
+            j->context.a = &solverBodies[j->bodyA->worldIndex];
+            if (j->bodyA->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[j->bodyA->worldIndex].push_back(j);
+        }
+        if (j->bodyB) {
+            j->context.b = &solverBodies[j->bodyB->worldIndex];
+            if (j->bodyB->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[j->bodyB->worldIndex].push_back(j);
+        }
+        if (j->getType() == JointType::GEAR) {
+            auto* gj = static_cast<GearJoint*>(j);
+            if (gj->bodyC) {
+                gj->context.c = &solverBodies[gj->bodyC->worldIndex];
+                if (gj->bodyC->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[gj->bodyC->worldIndex].push_back(j);
+            }
+            if (gj->bodyD) {
+                gj->context.d = &solverBodies[gj->bodyD->worldIndex];
+                if (gj->bodyD->type == ObjectType::DYNAMIC_OBJECT) bodyJoints[gj->bodyD->worldIndex].push_back(j);
+            }
         }
     }
 
-    _evaluateSleeping(island, dt);
+    // DFS island splitting over awake dynamic bodies
+    std::vector<uint8_t> visited(bodyCount, 0);
+    std::vector<Body*> dfsStack;
+    dfsStack.reserve(bodyCount);
+    size_t islandCount = 0;
+
+    for (int i = 0; i < bodyCount; ++i) {
+        Body* seed = bodiesList[i];
+        if (!seed || visited[i] || seed->isSleeping || seed->type != ObjectType::DYNAMIC_OBJECT) {
+            continue;
+        }
+
+        if (islandCount >= islandScratch.size()) {
+            islandScratch.emplace_back();
+        }
+        Island& island = islandScratch[islandCount++];
+        island.clear();
+
+        visited[i] = 1;
+        dfsStack.clear();
+        dfsStack.push_back(seed);
+
+        while (!dfsStack.empty()) {
+            Body* b = dfsStack.back();
+            dfsStack.pop_back();
+            if (b->isSleeping) b->wakeUp();
+            island.bodies.push_back(b);
+
+            for (ContactConstraint* c : bodyContacts[b->worldIndex]) {
+                if (c->inIsland) continue;
+                c->inIsland = true;
+                island.contacts.push_back(c);
+
+                Body* other = (c->a == b) ? c->b : c->a;
+                if (other && other->type == ObjectType::DYNAMIC_OBJECT && !visited[other->worldIndex]) {
+                    visited[other->worldIndex] = 1;
+                    dfsStack.push_back(other);
+                }
+            }
+
+            for (Joint* j : bodyJoints[b->worldIndex]) {
+                if (j->inIsland) continue;
+                j->inIsland = true;
+                island.joints.push_back(j);
+
+                auto pushOther = [&](Body* other) {
+                    if (other && other->type == ObjectType::DYNAMIC_OBJECT && !visited[other->worldIndex]) {
+                        visited[other->worldIndex] = 1;
+                        dfsStack.push_back(other);
+                    }
+                };
+                pushOther(j->bodyA);
+                pushOther(j->bodyB);
+                if (j->getType() == JointType::GEAR) {
+                    auto* gj = static_cast<GearJoint*>(j);
+                    pushOther(gj->bodyC);
+                    pushOther(gj->bodyD);
+                }
+            }
+        }
+
+        colorIslandContacts(island, bodyCount);
+    }
+
+    // Solve velocity constraints across islands (parallelized via ThreadPool when GEARBOX_MT is active)
+#ifdef GEARBOX_MT
+    if (threadPool && islandCount > 1) {
+        for (size_t idx = 0; idx < islandCount; ++idx) {
+            threadPool->enqueueJob([this, idx, dt]() {
+                _solveIsland(islandScratch[idx], dt);
+            });
+        }
+        threadPool->wait();
+    } else
+#endif
+    {
+        for (size_t idx = 0; idx < islandCount; ++idx) {
+            _solveIsland(islandScratch[idx], dt);
+        }
+    }
+
+    // Store warm-start impulses & resolved impulse magnitudes sequentially (no lock contention)
+    for (size_t idx = 0; idx < islandCount; ++idx) {
+        for (ContactConstraint* c : islandScratch[idx].contacts) {
+            if (!c->fA || !c->fB) continue;
+            std::pair<int, int> key{std::min(c->fA->id, c->fB->id), std::max(c->fA->id, c->fB->id)};
+            WarmStartData ws{};
+            ws.count = c->pointCount;
+            float totalNormalImpulse = 0.0f;
+            for (int i = 0; i < c->pointCount; ++i) {
+                ws.impulses[i].id = c->points[i].id;
+                ws.impulses[i].normalImpulse = c->points[i].normalImpulse;
+                ws.impulses[i].tangentImpulse1 = c->points[i].tangentImpulse1;
+                ws.impulses[i].tangentImpulse2 = c->points[i].tangentImpulse2;
+                totalNormalImpulse += c->points[i].normalImpulse;
+            }
+            warmStartImpulses[key] = ws;
+            resolvedImpulses[key] = totalNormalImpulse;
+        }
+    }
+
+    // Integrate positions for all awake bodies using 4-wide SIMD
+    _integratePositionsSIMD(dt);
+
+    // Position correction iterations per island
+    if (hasPenetrationResolution && positionIterations > 0) {
+#ifdef GEARBOX_MT
+        if (threadPool && islandCount > 1) {
+            for (size_t idx = 0; idx < islandCount; ++idx) {
+                threadPool->enqueueJob([this, idx]() {
+                    Island& isl = islandScratch[idx];
+                    for (int iter = 0; iter < positionIterations; ++iter) {
+                        for (Joint* j : isl.joints) j->solvePosition();
+                        for (ContactConstraint* c : isl.contacts) c->solvePosition();
+                    }
+                });
+            }
+            threadPool->wait();
+        } else
+#endif
+        {
+            for (size_t idx = 0; idx < islandCount; ++idx) {
+                Island& isl = islandScratch[idx];
+                for (int iter = 0; iter < positionIterations; ++iter) {
+                    for (Joint* j : isl.joints) j->solvePosition();
+                    for (ContactConstraint* c : isl.contacts) c->solvePosition();
+                }
+            }
+        }
+    }
+
+    // Per-island sleep evaluation
+    for (size_t idx = 0; idx < islandCount; ++idx) {
+        _evaluateSleeping(islandScratch[idx], dt);
+    }
 }
 
 void World::_solveIsland(Island& island, float dt) {
-    // Pre-solve constraints (warm start + KRB energy tax + effective mass)
+    // Pre-solve constraints (warm start + 3D KRB energy tax + effective mass)
     for (Joint* j : island.joints) j->preSolve(dt);
-    for (ContactConstraint* c : island.contacts) {
-        c->preSolve(dt, hasRestitution, hasPenetrationResolution, hasFriction, hasKrb);
+
+    for (auto& batch : island.contactBatches) {
+        if (batch.size() == 4) {
+            ContactConstraint* ptrs[4] = {batch[0], batch[1], batch[2], batch[3]};
+            ContactConstraint::preSolveSIMD(ptrs, dt, hasRestitution, hasPenetrationResolution, hasFriction, hasKrb);
+        } else {
+            for (ContactConstraint* c : batch) {
+                c->preSolve(dt, hasRestitution, hasPenetrationResolution, hasFriction, hasKrb);
+            }
+        }
     }
 
     // Single-pass PGS velocity loop with Gearbox2D's interleaved order:
     // joints -> contacts -> soft springs (so contacts-last does not starve soft springs).
     for (int iter = 0; iter < velocityIterations; ++iter) {
-        for (Joint* j : island.joints) j->solveFast();
-        for (ContactConstraint* c : island.contacts) c->solveFast();
+        for (Joint* j : island.joints) {
+            if (j->getType() == JointType::SPRING) continue;
+            j->solveFast();
+        }
+        for (auto& batch : island.contactBatches) {
+            if (batch.size() == 4) {
+                ContactConstraint* ptrs[4] = {batch[0], batch[1], batch[2], batch[3]};
+                ContactConstraint::solveFastSIMD(ptrs);
+            } else {
+                for (ContactConstraint* c : batch) c->solveFast();
+            }
+        }
         for (Joint* j : island.joints) {
             if (j->getType() == JointType::SPRING) j->solveFast();
         }
@@ -301,27 +564,41 @@ void World::_solveIsland(Island& island, float dt) {
 }
 
 void World::_evaluateSleeping(Island& island, float dt) {
+    if (island.bodies.empty()) return;
     const float linThreshSq = SLEEP_VELOCITY_THRESHOLD * SLEEP_VELOCITY_THRESHOLD;
     const float angThreshSq = SLEEP_ANGULAR_VELOCITY_THRESHOLD * SLEEP_ANGULAR_VELOCITY_THRESHOLD;
+    const bool worldHasGravity = gravity.magnitudeSquared() > 1e-12f;
+
+    bool allEligible = true;
+    float minSleepTimeRatio = 1e9f;
 
     for (Body* b : island.bodies) {
         if (!b->canSleep || b->type != ObjectType::DYNAMIC_OBJECT) {
             b->setSleepTimer(0.0f);
+            allEligible = false;
             continue;
         }
-        // Only sleep if velocity & angular velocity stay below thresholds (and no gravity or supported)
         Vec3 v = b->getVelocity();
         Vec3 w = b->getAngularVelocity();
         bool slow = v.magnitudeSquared() < linThreshSq && w.magnitudeSquared() < angThreshSq;
-        bool hasGravity = gravity.magnitudeSquared() > 1e-12f && b->getGravityScale() != 0.0f;
-        if (slow && (!hasGravity || b->getContactCount() > 0 || !b->joints.empty())) {
+        bool hasGravity = worldHasGravity && b->getGravityScale() != 0.0f;
+        bool supported = (b->getContactCount() > 0 || !b->joints.empty());
+        if (slow && (!hasGravity || supported)) {
             float t = b->getSleepTimer() + dt;
             b->setSleepTimer(t);
-            if (t >= b->sleepTimeRequired) {
-                b->sleep();
-            }
+            float ratio = (b->sleepTimeRequired > 1e-6f) ? (t / b->sleepTimeRequired) : 1.0f;
+            if (ratio < minSleepTimeRatio) minSleepTimeRatio = ratio;
         } else {
             b->setSleepTimer(0.0f);
+            allEligible = false;
+        }
+    }
+
+    if (allEligible && minSleepTimeRatio >= 1.0f) {
+        island.canSleep = true;
+        for (Body* b : island.bodies) {
+            b->sleptOnSupport = (b->getContactCount() > 0);
+            b->sleep();
         }
     }
 }
@@ -343,9 +620,10 @@ void World::_doContactManagement() {
         }
     }
 
-    // Emit COLLISION_END for separated pairs
+    // Emit COLLISION_END for separated pairs and prune stale warm-start cache
     for (const auto& pair : prevPairs) {
         if (currentPairs.find(pair) == currentPairs.end()) {
+            warmStartImpulses.erase(pair);
             Fixture* fA = getFixture(pair.first);
             Fixture* fB = getFixture(pair.second);
             if (fA && fB && fA->body && fB->body) {

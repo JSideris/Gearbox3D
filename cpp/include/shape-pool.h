@@ -2,6 +2,9 @@
 
 #include <vector>
 #include <cstdint>
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include "vec3.h"
 #include "aabb.h"
 
@@ -10,25 +13,239 @@
 struct ConvexHullData {
     std::vector<Vec3> vertices;
     std::vector<Vec3> faceNormals;
-    std::vector<uint32_t> indices;
+    std::vector<uint32_t> indices; // Optional triangle indices (3 per face)
     Aabb localAabb;
     float boundingRadius = 0.0f;
+
+    void recomputeBounds() {
+        if (vertices.empty()) {
+            localAabb = {};
+            boundingRadius = 0.0f;
+            return;
+        }
+        Vec3 mn = vertices[0];
+        Vec3 mx = vertices[0];
+        float r2 = 0.0f;
+        for (const auto& v : vertices) {
+            mn.x = std::min(mn.x, v.x); mn.y = std::min(mn.y, v.y); mn.z = std::min(mn.z, v.z);
+            mx.x = std::max(mx.x, v.x); mx.y = std::max(mx.y, v.y); mx.z = std::max(mx.z, v.z);
+            r2 = std::max(r2, v.magnitudeSquared());
+        }
+        localAabb = {mn, mx};
+        boundingRadius = std::sqrt(r2);
+    }
+};
+
+struct StaticMeshBvhNode {
+    Aabb aabb;
+    int32_t left = -1;
+    int32_t right = -1;
+    uint32_t triStart = 0;
+    uint32_t triCount = 0;
+    bool isLeaf() const { return triCount > 0; }
 };
 
 struct TriangleMeshData {
     std::vector<Vec3> vertices;
-    std::vector<uint32_t> indices;
+    std::vector<uint32_t> indices; // 3 vertex indices per triangle
     Aabb localAabb;
-    // Future: internal static midphase BVH
+
+    // Static midphase BVH over triangles
+    std::vector<StaticMeshBvhNode> bvhNodes;
+    std::vector<uint32_t> triOrder; // Reordered triangle indices (0..numTris-1)
+
+    void buildBvh() {
+        bvhNodes.clear();
+        triOrder.clear();
+        const uint32_t numTris = static_cast<uint32_t>(indices.size() / 3);
+        if (numTris == 0 || vertices.empty()) {
+            localAabb = {};
+            return;
+        }
+
+        triOrder.resize(numTris);
+        std::vector<Aabb> triBounds(numTris);
+        std::vector<Vec3> triCentroids(numTris);
+        for (uint32_t t = 0; t < numTris; ++t) {
+            triOrder[t] = t;
+            const Vec3& v0 = vertices[indices[t * 3 + 0]];
+            const Vec3& v1 = vertices[indices[t * 3 + 1]];
+            const Vec3& v2 = vertices[indices[t * 3 + 2]];
+            Vec3 mn{
+                std::min({v0.x, v1.x, v2.x}),
+                std::min({v0.y, v1.y, v2.y}),
+                std::min({v0.z, v1.z, v2.z})
+            };
+            Vec3 mx{
+                std::max({v0.x, v1.x, v2.x}),
+                std::max({v0.y, v1.y, v2.y}),
+                std::max({v0.z, v1.z, v2.z})
+            };
+            triBounds[t] = {mn, mx};
+            triCentroids[t] = (v0 + v1 + v2) * (1.0f / 3.0f);
+        }
+
+        bvhNodes.reserve(numTris * 2);
+        int32_t rootIdx = buildRec(0, numTris, triBounds, triCentroids);
+        if (rootIdx >= 0) localAabb = bvhNodes[rootIdx].aabb;
+    }
+
+    template<typename Callback>
+    void queryAabb(const Aabb& box, Callback&& onTriangle) const {
+        if (bvhNodes.empty()) return;
+        int32_t stack[64];
+        int sp = 0;
+        stack[sp++] = 0;
+        while (sp > 0) {
+            const StaticMeshBvhNode& n = bvhNodes[stack[--sp]];
+            if (!n.aabb.overlaps(box)) continue;
+            if (n.isLeaf()) {
+                for (uint32_t i = 0; i < n.triCount; ++i) {
+                    onTriangle(triOrder[n.triStart + i]);
+                }
+            } else {
+                if (n.left >= 0 && sp < 64) stack[sp++] = n.left;
+                if (n.right >= 0 && sp < 64) stack[sp++] = n.right;
+            }
+        }
+    }
+
+    template<typename Callback>
+    void queryRay(const Vec3& origin, const Vec3& dir, float maxT, Callback&& onTriangle) const {
+        if (bvhNodes.empty()) return;
+        Vec3 invDir{
+            (std::fabs(dir.x) > 1e-8f) ? (1.0f / dir.x) : 1e30f,
+            (std::fabs(dir.y) > 1e-8f) ? (1.0f / dir.y) : 1e30f,
+            (std::fabs(dir.z) > 1e-8f) ? (1.0f / dir.z) : 1e30f
+        };
+        int32_t stack[64];
+        int sp = 0;
+        stack[sp++] = 0;
+        while (sp > 0) {
+            const StaticMeshBvhNode& n = bvhNodes[stack[--sp]];
+            if (!n.aabb.intersectsRay(origin, invDir, maxT)) continue;
+            if (n.isLeaf()) {
+                for (uint32_t i = 0; i < n.triCount; ++i) {
+                    onTriangle(triOrder[n.triStart + i]);
+                }
+            } else {
+                if (n.left >= 0 && sp < 64) stack[sp++] = n.left;
+                if (n.right >= 0 && sp < 64) stack[sp++] = n.right;
+            }
+        }
+    }
+
+private:
+    int32_t buildRec(uint32_t start, uint32_t count,
+                     const std::vector<Aabb>& triBounds,
+                     const std::vector<Vec3>& triCentroids) {
+        int32_t nodeIdx = static_cast<int32_t>(bvhNodes.size());
+        bvhNodes.emplace_back();
+
+        Aabb box = triBounds[triOrder[start]];
+        Vec3 cMin = triCentroids[triOrder[start]];
+        Vec3 cMax = cMin;
+        for (uint32_t i = 1; i < count; ++i) {
+            uint32_t t = triOrder[start + i];
+            box = Aabb::merge(box, triBounds[t]);
+            const Vec3& c = triCentroids[t];
+            cMin.x = std::min(cMin.x, c.x); cMin.y = std::min(cMin.y, c.y); cMin.z = std::min(cMin.z, c.z);
+            cMax.x = std::max(cMax.x, c.x); cMax.y = std::max(cMax.y, c.y); cMax.z = std::max(cMax.z, c.z);
+        }
+        bvhNodes[nodeIdx].aabb = box;
+
+        constexpr uint32_t MAX_LEAF_TRIS = 4;
+        if (count <= MAX_LEAF_TRIS) {
+            bvhNodes[nodeIdx].triStart = start;
+            bvhNodes[nodeIdx].triCount = count;
+            return nodeIdx;
+        }
+
+        Vec3 span = cMax - cMin;
+        int axis = 0;
+        if (span.y > span.x && span.y >= span.z) axis = 1;
+        else if (span.z > span.x && span.z > span.y) axis = 2;
+
+        float mid = (axis == 0 ? 0.5f * (cMin.x + cMax.x)
+                   : (axis == 1 ? 0.5f * (cMin.y + cMax.y)
+                                : 0.5f * (cMin.z + cMax.z)));
+
+        auto midIt = std::partition(triOrder.begin() + start, triOrder.begin() + start + count,
+            [&](uint32_t t) {
+                const Vec3& c = triCentroids[t];
+                float v = (axis == 0 ? c.x : (axis == 1 ? c.y : c.z));
+                return v < mid;
+            });
+
+        uint32_t leftCount = static_cast<uint32_t>(midIt - (triOrder.begin() + start));
+        if (leftCount == 0 || leftCount == count) {
+            leftCount = count / 2;
+        }
+
+        int32_t l = buildRec(start, leftCount, triBounds, triCentroids);
+        int32_t r = buildRec(start + leftCount, count - leftCount, triBounds, triCentroids);
+        bvhNodes[nodeIdx].left = l;
+        bvhNodes[nodeIdx].right = r;
+        return nodeIdx;
+    }
 };
 
 struct HeightfieldData {
-    int rows = 0;
-    int cols = 0;
+    int rows = 0; // Along Z (rows samples -> rows - 1 cells)
+    int cols = 0; // Along X (cols samples -> cols - 1 cells)
     float cellSizeX = 1.0f;
     float cellSizeZ = 1.0f;
-    std::vector<float> heights;
+    std::vector<float> heights; // rows * cols, indexed [r * cols + c]
     Aabb localAabb;
+
+    void recomputeBounds() {
+        if (rows < 2 || cols < 2 || static_cast<int>(heights.size()) < rows * cols) {
+            localAabb = {};
+            return;
+        }
+        float minH = heights[0], maxH = heights[0];
+        for (float h : heights) {
+            minH = std::min(minH, h);
+            maxH = std::max(maxH, h);
+        }
+        float halfX = 0.5f * static_cast<float>(cols - 1) * cellSizeX;
+        float halfZ = 0.5f * static_cast<float>(rows - 1) * cellSizeZ;
+        localAabb = {{-halfX, minH, -halfZ}, {halfX, maxH, halfZ}};
+    }
+
+    Vec3 sampleVertex(int r, int c) const {
+        float halfX = 0.5f * static_cast<float>(cols - 1) * cellSizeX;
+        float halfZ = 0.5f * static_cast<float>(rows - 1) * cellSizeZ;
+        return {
+            static_cast<float>(c) * cellSizeX - halfX,
+            heights[r * cols + c],
+            static_cast<float>(r) * cellSizeZ - halfZ
+        };
+    }
+
+    template<typename Callback>
+    void queryAabbTriangles(const Aabb& localBox, Callback&& onTri) const {
+        if (rows < 2 || cols < 2 || static_cast<int>(heights.size()) < rows * cols) return;
+        float halfX = 0.5f * static_cast<float>(cols - 1) * cellSizeX;
+        float halfZ = 0.5f * static_cast<float>(rows - 1) * cellSizeZ;
+        int c0 = std::max(0, static_cast<int>(std::floor((localBox.min.x + halfX) / cellSizeX)));
+        int c1 = std::min(cols - 2, static_cast<int>(std::floor((localBox.max.x + halfX) / cellSizeX)));
+        int r0 = std::max(0, static_cast<int>(std::floor((localBox.min.z + halfZ) / cellSizeZ)));
+        int r1 = std::min(rows - 2, static_cast<int>(std::floor((localBox.max.z + halfZ) / cellSizeZ)));
+
+        for (int r = r0; r <= r1; ++r) {
+            for (int c = c0; c <= c1; ++c) {
+                Vec3 v00 = sampleVertex(r, c);
+                Vec3 v10 = sampleVertex(r, c + 1);
+                Vec3 v01 = sampleVertex(r + 1, c);
+                Vec3 v11 = sampleVertex(r + 1, c + 1);
+                uint32_t cellId = static_cast<uint32_t>(r * cols + c);
+                // Counter-clockwise from +Y (so (v01 - v00) x (v10 - v00) points +Y)
+                onTri(v00, v01, v10, cellId * 2u);
+                onTri(v10, v01, v11, cellId * 2u + 1u);
+            }
+        }
+    }
 };
 
 enum class PooledShapeKind : uint8_t {
@@ -55,6 +272,9 @@ public:
         Entry& e = entries[handle];
         e.kind = PooledShapeKind::CONVEX_HULL;
         e.active = true;
+        if (data.boundingRadius <= 0.0f && !data.vertices.empty()) {
+            data.recomputeBounds();
+        }
         e.hull = std::move(data);
         return handle;
     }
@@ -64,6 +284,9 @@ public:
         Entry& e = entries[handle];
         e.kind = PooledShapeKind::TRIANGLE_MESH;
         e.active = true;
+        if (data.bvhNodes.empty() && !data.indices.empty()) {
+            data.buildBvh();
+        }
         e.mesh = std::move(data);
         return handle;
     }
@@ -73,6 +296,9 @@ public:
         Entry& e = entries[handle];
         e.kind = PooledShapeKind::HEIGHTFIELD;
         e.active = true;
+        if (data.localAabb.min.x == 0.0f && data.localAabb.max.x == 0.0f && !data.heights.empty()) {
+            data.recomputeBounds();
+        }
         e.heightfield = std::move(data);
         return handle;
     }

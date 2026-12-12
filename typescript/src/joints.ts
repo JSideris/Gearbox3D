@@ -59,6 +59,18 @@ export class HingeJoint extends BaseJoint {
 	) {
 		super(internalId, world, bodyA, bodyB, externalId);
 	}
+
+	setLimits(lowerAngle: number, upperAngle: number, enabled = true) {
+		this.cppJoint?.setLimits(lowerAngle, upperAngle, enabled);
+	}
+
+	setMotor(motorSpeed: number, maxMotorTorque: number, enabled = true) {
+		this.cppJoint?.setMotor(motorSpeed, maxMotorTorque, enabled);
+	}
+
+	getJointAngle(): number {
+		return this.cppJoint?.getJointAngle() ?? 0;
+	}
 }
 
 export class BallSocketJoint extends BaseJoint {
@@ -150,6 +162,18 @@ export class SliderJoint extends BaseJoint {
 	) {
 		super(internalId, world, bodyA, bodyB, externalId);
 	}
+
+	setLimits(lowerTranslation: number, upperTranslation: number, enabled = true) {
+		this.cppJoint?.setLimits(lowerTranslation, upperTranslation, enabled);
+	}
+
+	setMotor(motorSpeed: number, maxMotorForce: number, enabled = true) {
+		this.cppJoint?.setMotor(motorSpeed, maxMotorForce, enabled);
+	}
+
+	getJointTranslation(): number {
+		return this.cppJoint?.getJointTranslation() ?? 0;
+	}
 }
 
 export class GearJoint extends BaseJoint {
@@ -162,6 +186,19 @@ export class GearJoint extends BaseJoint {
 		externalId?: number,
 	) {
 		super(internalId, world, joint1.bodyA, joint2.bodyA, externalId);
+		for (const body of [joint1.bodyB, joint2.bodyB]) {
+			if (!body.joints.includes(this as any)) {
+				body.joints.push(this as any);
+			}
+		}
+	}
+
+	override getConnectedBodies(): Body[] {
+		const unique: Body[] = [];
+		for (const body of [this.joint1.bodyA, this.joint1.bodyB, this.joint2.bodyA, this.joint2.bodyB]) {
+			if (!unique.includes(body)) unique.push(body);
+		}
+		return unique;
 	}
 
 	get ratio() {

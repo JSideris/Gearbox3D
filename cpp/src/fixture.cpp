@@ -170,12 +170,12 @@ uint32_t Fixture::getSystemCategory() const {
 
 void Fixture::setCategoryBits(uint32_t bits) {
     world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(worldIndex, FIXTURE_IDATA_CATEGORY_BITS)] = static_cast<int>(bits);
-    if (bvhNode) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
+    if (bvhNode >= 0) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
 }
 
 void Fixture::setMaskBits(uint32_t bits) {
     world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(worldIndex, FIXTURE_IDATA_MASK_BITS)] = static_cast<int>(bits);
-    if (bvhNode) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
+    if (bvhNode >= 0) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
 }
 
 void Fixture::setDensity(float density) {
@@ -188,7 +188,7 @@ void Fixture::setSensor(bool s) {
     if (s) flags |= FIXTURE_FLAG_IS_SENSOR;
     else flags &= ~FIXTURE_FLAG_IS_SENSOR;
     if (body) body->recomputeMassProperties();
-    if (bvhNode) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
+    if (bvhNode >= 0) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
 }
 
 bool Fixture::isSensor() const {
@@ -203,7 +203,7 @@ void Fixture::setSensorContacts(bool enabled) {
     int& flags = world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(worldIndex, FIXTURE_IDATA_FLAGS)];
     if (enabled) flags |= FIXTURE_FLAG_SENSOR_CONTACTS;
     else flags &= ~FIXTURE_FLAG_SENSOR_CONTACTS;
-    if (bvhNode) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
+    if (bvhNode >= 0) bvhNode = world.bvh.moveLeaf(bvhNode, aabb, getCollisionProperties());
 }
 
 bool Fixture::getSensorContacts() const {
@@ -257,8 +257,36 @@ MassData3D Fixture::getMassData() const {
             md.inertiaDiag = {ixz, iy, ixz};
             break;
         }
+        case ObjectShape::CONVEX_HULL: {
+            const auto* entry = world.shapePool.get(shapeHandle);
+            if (entry && entry->kind == PooledShapeKind::CONVEX_HULL && !entry->hull.vertices.empty()) {
+                const auto& hull = entry->hull;
+                float vol = 0.0f;
+                if (hull.indices.size() >= 3) {
+                    // Exact signed tetrahedral volume sum
+                    for (size_t i = 0; i + 2 < hull.indices.size(); i += 3) {
+                        const Vec3& v0 = hull.vertices[hull.indices[i]];
+                        const Vec3& v1 = hull.vertices[hull.indices[i + 1]];
+                        const Vec3& v2 = hull.vertices[hull.indices[i + 2]];
+                        vol += v0.dot(v1.cross(v2)) / 6.0f;
+                    }
+                    vol = std::fabs(vol);
+                }
+                Vec3 ext = hull.localAabb.extents();
+                if (vol <= 1e-6f) {
+                    vol = std::max(1e-4f, (2.0f * ext.x) * (2.0f * ext.y) * (2.0f * ext.z));
+                }
+                md.mass = vol * d;
+                float w = 2.0f * ext.x, ht = 2.0f * ext.y, dep = 2.0f * ext.z;
+                md.inertiaDiag = {
+                    (1.0f / 12.0f) * md.mass * (ht * ht + dep * dep),
+                    (1.0f / 12.0f) * md.mass * (w * w + dep * dep),
+                    (1.0f / 12.0f) * md.mass * (w * w + ht * ht)
+                };
+            }
+            break;
+        }
         default:
-            // Stub: Plane, Point, ConvexHull, TriangleMesh, Heightfield
             md.mass = 0.0f;
             md.inertiaDiag = {0.0f, 0.0f, 0.0f};
             break;
@@ -364,8 +392,33 @@ bool Fixture::testPoint(float x, float y, float z) const {
             float dy = local.y - clampedY;
             return (local.x * local.x + dy * dy + local.z * local.z) <= r * r;
         }
+        case ObjectShape::PLANE: {
+            const auto& fdata = world.liveFixtureFloatData;
+            Vec3 localN{
+                fdata[GET_FIXTURE_FDATA_INDEX(worldIndex, FIXTURE_FDATA_EXTRA_0)],
+                fdata[GET_FIXTURE_FDATA_INDEX(worldIndex, FIXTURE_FDATA_EXTRA_1)],
+                fdata[GET_FIXTURE_FDATA_INDEX(worldIndex, FIXTURE_FDATA_EXTRA_2)]
+            };
+            return local.dot(localN) <= 0.0f;
+        }
+        case ObjectShape::CONVEX_HULL: {
+            const auto* entry = world.shapePool.get(shapeHandle);
+            if (!entry || entry->kind != PooledShapeKind::CONVEX_HULL) return false;
+            const auto& hull = entry->hull;
+            if (!hull.localAabb.containsPoint(local)) return false;
+            if (hull.indices.size() >= 3) {
+                for (size_t i = 0; i + 2 < hull.indices.size(); i += 3) {
+                    const Vec3& v0 = hull.vertices[hull.indices[i]];
+                    const Vec3& v1 = hull.vertices[hull.indices[i + 1]];
+                    const Vec3& v2 = hull.vertices[hull.indices[i + 2]];
+                    Vec3 n = (v1 - v0).cross(v2 - v0);
+                    if (n.dot(local - v0) > 1e-4f) return false;
+                }
+                return true;
+            }
+            return true;
+        }
         default:
-            // Stub for Plane / ConvexHull / Mesh / Heightfield
             return true;
     }
 }

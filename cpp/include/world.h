@@ -172,6 +172,12 @@ public:
     int getFixtureCount() const;
     int findFixtureIndex(int id) const;
 
+    // --- Pooled 3D Shapes (ConvexHull, TriangleMesh, Heightfield) ---
+    int createConvexHullShape(const std::vector<float>& flatVertices, const std::vector<int>& indices);
+    int createTriangleMeshShape(const std::vector<float>& flatVertices, const std::vector<int>& indices);
+    int createHeightfieldShape(int rows, int cols, float cellSizeX, float cellSizeZ, const std::vector<float>& heights);
+    void releaseShape(int handle);
+
     // --- ID Defragmentation (salvaged from Gearbox2D) ---
     void updateBodyId(int oldId, int newId);
     void updateFixtureId(int oldId, int newId);

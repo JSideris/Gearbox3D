@@ -4,10 +4,32 @@
 #include <algorithm>
 
 namespace {
+template <typename Fn>
+void forEachJointBody(Joint* raw, Fn&& fn) {
+    Body* bodies[4] = {raw->bodyA, raw->bodyB, nullptr, nullptr};
+    int count = 2;
+    if (raw->getType() == JointType::GEAR) {
+        auto* gj = static_cast<GearJoint*>(raw);
+        bodies[2] = gj->bodyC;
+        bodies[3] = gj->bodyD;
+        count = 4;
+    }
+    for (int i = 0; i < count; ++i) {
+        Body* b = bodies[i];
+        if (!b) continue;
+        bool duplicate = false;
+        for (int j = 0; j < i; ++j) {
+            if (bodies[j] == b) { duplicate = true; break; }
+        }
+        if (!duplicate) fn(b);
+    }
+}
+
 void registerJoint(World& w, int id, std::unique_ptr<Joint> joint) {
     Joint* raw = joint.get();
-    if (raw->bodyA) raw->bodyA->joints.push_back(raw);
-    if (raw->bodyB && raw->bodyB != raw->bodyA) raw->bodyB->joints.push_back(raw);
+    forEachJointBody(raw, [raw](Body* b) {
+        b->joints.push_back(raw);
+    });
     w.jointsMap[id] = std::move(joint);
 }
 } // namespace
@@ -79,12 +101,28 @@ void World::removeJoint(int id) {
     auto it = jointsMap.find(id);
     if (it == jointsMap.end()) return;
     Joint* raw = it->second.get();
-    auto detach = [raw](Body* b) {
-        if (!b) return;
+
+    // Clean up any GearJoints referencing this joint before erasing it so no dangling pointers remain.
+    std::vector<int> dependentGearIds;
+    for (const auto& pair : jointsMap) {
+        if (pair.first == id) continue;
+        if (pair.second->getType() == JointType::GEAR) {
+            auto* gj = static_cast<GearJoint*>(pair.second.get());
+            if (gj->joint1 == raw || gj->joint2 == raw) {
+                dependentGearIds.push_back(pair.first);
+            }
+        }
+    }
+    for (int depId : dependentGearIds) {
+        removeJoint(depId);
+    }
+
+    it = jointsMap.find(id);
+    if (it == jointsMap.end()) return;
+    raw = it->second.get();
+    forEachJointBody(raw, [raw](Body* b) {
         b->joints.erase(std::remove(b->joints.begin(), b->joints.end(), raw), b->joints.end());
-    };
-    detach(raw->bodyA);
-    detach(raw->bodyB);
+    });
     jointsMap.erase(it);
 }
 

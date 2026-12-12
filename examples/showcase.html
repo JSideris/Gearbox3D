@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gearbox3D — Interactive Showcase</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0d1117; color: #e6edf3; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+    #hud {
+      position: fixed; top: 14px; left: 14px; z-index: 10;
+      background: rgba(22, 27, 34, 0.88); border: 1px solid #30363d;
+      border-radius: 10px; padding: 14px 16px; max-width: 320px;
+      backdrop-filter: blur(8px);
+    }
+    h1 { font-size: 16px; margin-bottom: 6px; color: #58a6ff; }
+    p { font-size: 12px; color: #8b949e; margin-bottom: 10px; line-height: 1.4; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    button {
+      background: #21262d; color: #e6edf3; border: 1px solid #30363d;
+      border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+    }
+    button:hover { background: #30363d; }
+    button.active { background: #1f6feb; border-color: #388bfd; }
+    #stats { font-family: ui-monospace, monospace; font-size: 11px; color: #79c0ff; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <h1>Gearbox3D Showcase</h1>
+    <p>WebAssembly SIMD + PGS/KRB 3D rigid-body engine with Three.js debug renderer.</p>
+    <div class="row" id="scenes">
+      <button data-scene="stack" class="active">Box Stack</button>
+      <button data-scene="krb">KRB Bounce</button>
+      <button data-scene="joints">Joints</button>
+      <button data-scene="buoyancy">Buoyancy</button>
+      <button data-scene="aero">Aero Wing</button>
+    </div>
+    <div class="row">
+      <button id="toggle">Pause</button>
+      <button id="reset">Reset</button>
+    </div>
+    <div id="stats">Initializing WASM...</div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import gearbox, { Gearbox3DDebugRenderer } from "../dist/js/gearbox.js";
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1117);
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(0, 6, 14);
+    camera.lookAt(0, 2, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(8, 16, 10);
+    scene.add(dirLight);
+    scene.add(new THREE.GridHelper(30, 30, 0x30363d, 0x161b22));
+
+    await gearbox.init({ mode: "auto" });
+    const world = gearbox.createWorld();
+    const debug = new Gearbox3DDebugRenderer(THREE, scene, world);
+
+    let currentScene = "stack";
+    let paused = false;
+
+    function loadScene(name) {
+      currentScene = name;
+      world.clear();
+      world.clearWater();
+      world.setAir({ density: 0, velocity: { x: 0, y: 0, z: 0 } });
+      world.setGravity(0, -9.81, 0);
+      world.setHasKrb(true);
+
+      // Ground plane
+      world.createBody({
+        id: 1, type: gearbox.bodyTypes.FIXED_OBJECT,
+        x: 0, y: 0, z: 0, shape: gearbox.shapes.PLANE,
+        nx: 0, ny: 1, nz: 0, sFriction: 0.7, kFriction: 0.6, restitution: name === "krb" ? 1.0 : 0.1
+      });
+
+      if (name === "stack") {
+        for (let i = 0; i < 5; i++) {
+          world.createBody({
+            id: 10 + i, x: 0, y: 0.5 + i * 1.01, z: 0,
+            shape: gearbox.shapes.BOX, width: 1, height: 1, depth: 1,
+            density: 1.0, restitution: 0.0, sFriction: 0.7, kFriction: 0.6
+          });
+        }
+      } else if (name === "krb") {
+        for (let i = 0; i < 3; i++) {
+          world.createBody({
+            id: 10 + i, x: (i - 1) * 2.5, y: 5.0, z: 0,
+            shape: gearbox.shapes.SPHERE, radius: 0.5,
+            density: 1.0, restitution: 1.0, sFriction: 0.0, kFriction: 0.0, canSleep: false
+          });
+        }
+      } else if (name === "joints") {
+        const anchor = world.createBody({
+          id: 10, type: gearbox.bodyTypes.FIXED_OBJECT,
+          x: 0, y: 6, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.25
+        });
+        const bob = world.createBody({
+          id: 11, x: 2.5, y: 6, z: 0,
+          shape: gearbox.shapes.SPHERE, radius: 0.45, density: 1.0, canSleep: false
+        });
+        world.createDistanceJoint(anchor, bob, { id: 1, length: 2.5 });
+      } else if (name === "buoyancy") {
+        world.setWater({
+          surfacePoint: { x: 0, y: 2.0, z: 0 },
+          normal: { x: 0, y: 1, z: 0 },
+          density: 1000,
+          drag: true
+        });
+        for (let i = 0; i < 3; i++) {
+          const b = world.createBody({
+            id: 10 + i, x: (i - 1) * 2.5, y: 3.5, z: 0,
+            shape: i === 1 ? gearbox.shapes.SPHERE : gearbox.shapes.BOX,
+            width: 1, height: 1, depth: 1, radius: 0.6,
+            density: 400 + i * 150, canSleep: false
+          });
+          b.setBuoyancy({ linearDrag: 2.0, angularDrag: 2.0 });
+        }
+      } else if (name === "aero") {
+        world.setAir({ density: 1.225, velocity: { x: 0, y: 0, z: 0 } });
+        const b = world.createBody({
+          id: 10, x: -5, y: 4, z: 0, vx: 12,
+          shape: gearbox.shapes.BOX, width: 1.5, height: 0.15, depth: 2.0,
+          density: 1.0, canSleep: false
+        });
+        b.setAerodynamics({ cd: 0.4 });
+      }
+
+      debug.sync(1.0);
+    }
+
+    document.querySelectorAll("#scenes button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#scenes button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        loadScene(btn.dataset.scene);
+      });
+    });
+    document.getElementById("toggle").addEventListener("click", (e) => {
+      paused = !paused;
+      e.target.textContent = paused ? "Resume" : "Pause";
+    });
+    document.getElementById("reset").addEventListener("click", () => loadScene(currentScene));
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    loadScene("stack");
+    const statsEl = document.getElementById("stats");
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (!paused) {
+        const t0 = performance.now();
+        world.step();
+        const dtMs = (performance.now() - t0).toFixed(2);
+        statsEl.textContent = `Scene: ${currentScene} | Bodies: ${world.getBodyCount()} | Step: ${dtMs} ms`;
+      }
+      debug.sync(1.0);
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>

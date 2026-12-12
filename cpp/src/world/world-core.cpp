@@ -133,14 +133,24 @@ int World::removeObject(int id) {
     }
     for (int jId : jointsToRemove) removeJoint(jId);
 
+    // Wake any sleeping bodies that were supported by / touching this body
+    for (Body* other : body->getContacts()) {
+        if (other && other != body) {
+            other->removeContact(body);
+            if (other->isSleeping && other->type == ObjectType::DYNAMIC_OBJECT) {
+                other->wakeUp();
+            }
+        }
+    }
+
     // Remove fixtures and BVH leaves
     std::vector<int> fixtureIds;
     fixtureIds.reserve(body->fixtures.size());
     for (Fixture* fixture : body->fixtures) {
         fixtureIds.push_back(fixture->id);
-        if (fixture->bvhNode) {
+        if (fixture->bvhNode >= 0) {
             bvh.remove(fixture->bvhNode);
-            fixture->bvhNode = nullptr;
+            fixture->bvhNode = -1;
         }
         releaseFixtureSlot(fixture);
     }
@@ -262,6 +272,59 @@ int World::getFixtureCount() const { return static_cast<int>(fixturesList.size()
 int World::findFixtureIndex(int id) const {
     Fixture* f = getFixture(id);
     return f ? f->worldIndex : -1;
+}
+
+int World::createConvexHullShape(const std::vector<float>& flatVertices, const std::vector<int>& indices) {
+    if (flatVertices.size() < 9 || (flatVertices.size() % 3) != 0) return -1;
+    ConvexHullData data;
+    const size_t vCount = flatVertices.size() / 3;
+    data.vertices.reserve(vCount);
+    for (size_t i = 0; i < vCount; ++i) {
+        data.vertices.push_back({flatVertices[i * 3 + 0], flatVertices[i * 3 + 1], flatVertices[i * 3 + 2]});
+    }
+    data.indices.reserve(indices.size());
+    for (int idx : indices) {
+        if (idx >= 0 && static_cast<size_t>(idx) < vCount) {
+            data.indices.push_back(static_cast<uint32_t>(idx));
+        }
+    }
+    data.recomputeBounds();
+    return shapePool.allocateHull(std::move(data));
+}
+
+int World::createTriangleMeshShape(const std::vector<float>& flatVertices, const std::vector<int>& indices) {
+    if (flatVertices.size() < 9 || (flatVertices.size() % 3) != 0) return -1;
+    if (indices.size() < 3 || (indices.size() % 3) != 0) return -1;
+    TriangleMeshData data;
+    const size_t vCount = flatVertices.size() / 3;
+    data.vertices.reserve(vCount);
+    for (size_t i = 0; i < vCount; ++i) {
+        data.vertices.push_back({flatVertices[i * 3 + 0], flatVertices[i * 3 + 1], flatVertices[i * 3 + 2]});
+    }
+    data.indices.reserve(indices.size());
+    for (int idx : indices) {
+        if (idx < 0 || static_cast<size_t>(idx) >= vCount) return -1;
+        data.indices.push_back(static_cast<uint32_t>(idx));
+    }
+    data.buildBvh();
+    return shapePool.allocateMesh(std::move(data));
+}
+
+int World::createHeightfieldShape(int rows, int cols, float cellSizeX, float cellSizeZ, const std::vector<float>& heights) {
+    if (rows < 2 || cols < 2 || cellSizeX <= 0.0f || cellSizeZ <= 0.0f) return -1;
+    if (static_cast<int>(heights.size()) < rows * cols) return -1;
+    HeightfieldData data;
+    data.rows = rows;
+    data.cols = cols;
+    data.cellSizeX = cellSizeX;
+    data.cellSizeZ = cellSizeZ;
+    data.heights = heights;
+    data.recomputeBounds();
+    return shapePool.allocateHeightfield(std::move(data));
+}
+
+void World::releaseShape(int handle) {
+    shapePool.release(handle);
 }
 
 void World::setTimeStep(float dt) {

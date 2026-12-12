@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vec3.h"
+#include "quat.h"
 
 class Body;
 
@@ -14,7 +15,7 @@ enum class JointType {
     GEAR = 6
 };
 
-// Base 3D constraint stub mirroring Gearbox2D's Joint interface.
+// Base 3D constraint mirroring Gearbox2D's Joint interface.
 class Joint {
 public:
     int id;
@@ -58,6 +59,15 @@ public:
     virtual void setLocalAnchorB(Vec3) {}
     virtual Vec3 getLocalAnchorB() const { return {}; }
 
+    virtual void setLimits(float lower, float upper, bool enabled = true) {
+        (void)lower; (void)upper; (void)enabled;
+    }
+    virtual void setMotor(float speed, float maxEffort, bool enabled = true) {
+        (void)speed; (void)maxEffort; (void)enabled;
+    }
+    virtual float getJointAngle() const { return 0.0f; }
+    virtual float getJointTranslation() const { return 0.0f; }
+
     virtual bool isConnectedTo(Body* body) const {
         return bodyA == body || bodyB == body;
     }
@@ -69,6 +79,28 @@ class HingeJoint : public Joint {
 public:
     Vec3 localAnchorA, localAnchorB;
     Vec3 localAxisA, localAxisB;
+    Quat refRelQuat = Quat::identity();
+
+    // Limits & motor
+    bool enableLimit = false;
+    float lowerAngle = 0.0f;
+    float upperAngle = 0.0f;
+    bool enableMotor = false;
+    float motorSpeed = 0.0f;
+    float maxMotorTorque = 0.0f;
+
+    // Solver cache
+    Vec3 rA{}, rB{};
+    Vec3 worldAxisA{0, 1, 0}, worldAxisB{0, 1, 0};
+    Vec3 perp1{1, 0, 0}, perp2{0, 0, 1};
+    float kLinearInv[9] = {};
+    float angMass1 = 0.0f, angMass2 = 0.0f, axisAngMass = 0.0f;
+    Vec3 linearImpulse{};
+    float angImpulse1 = 0.0f, angImpulse2 = 0.0f;
+    float motorImpulse = 0.0f;
+    float limitImpulse = 0.0f;
+    int limitState = 0; // 0 = inactive, -1 = at lower, +1 = at upper
+    float currentDt = 1.0f / 60.0f;
 
     HingeJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB, Vec3 axisA, Vec3 axisB);
     JointType getType() const override { return JointType::HINGE; }
@@ -76,15 +108,34 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
+    Vec3 getReactionForce(float invDt) const override { return linearImpulse * invDt; }
+    Vec3 getReactionTorque(float invDt) const override {
+        return (perp1 * angImpulse1 + perp2 * angImpulse2 + worldAxisA * (motorImpulse + limitImpulse)) * invDt;
+    }
     void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
     Vec3 getLocalAnchorA() const override { return localAnchorA; }
     void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
     Vec3 getLocalAnchorB() const override { return localAnchorB; }
+    void clearAccumulatedImpulse() override {
+        linearImpulse = {};
+        angImpulse1 = angImpulse2 = motorImpulse = limitImpulse = 0.0f;
+    }
+
+    float getJointAngle() const override;
+    void setLimits(float lower, float upper, bool enabled = true) override {
+        lowerAngle = lower; upperAngle = upper; enableLimit = enabled;
+    }
+    void setMotor(float speed, float maxTorque, bool enabled = true) override {
+        motorSpeed = speed; maxMotorTorque = maxTorque; enableMotor = enabled;
+    }
 };
 
 class BallSocketJoint : public Joint {
 public:
     Vec3 localAnchorA, localAnchorB;
+    Vec3 rA{}, rB{};
+    float kLinearInv[9] = {};
+    Vec3 accumulatedImpulse{};
 
     BallSocketJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB);
     JointType getType() const override { return JointType::BALL_SOCKET; }
@@ -92,16 +143,21 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
+    Vec3 getReactionForce(float invDt) const override { return accumulatedImpulse * invDt; }
     void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
     Vec3 getLocalAnchorA() const override { return localAnchorA; }
     void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
     Vec3 getLocalAnchorB() const override { return localAnchorB; }
+    void clearAccumulatedImpulse() override { accumulatedImpulse = {}; }
 };
 
 class DistanceJoint : public Joint {
 public:
     Vec3 localAnchorA, localAnchorB;
     float length;
+    Vec3 rA{}, rB{}, axis{1, 0, 0};
+    float effectiveMass = 0.0f;
+    float accumulatedImpulse = 0.0f;
 
     DistanceJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB, float length);
     JointType getType() const override { return JointType::DISTANCE; }
@@ -109,12 +165,14 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
+    Vec3 getReactionForce(float invDt) const override { return axis * (accumulatedImpulse * invDt); }
     void setLength(float l) override { length = l; }
     float getLength() const override { return length; }
     void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
     Vec3 getLocalAnchorA() const override { return localAnchorA; }
     void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
     Vec3 getLocalAnchorB() const override { return localAnchorB; }
+    void clearAccumulatedImpulse() override { accumulatedImpulse = 0.0f; }
 };
 
 class SpringJoint : public Joint {
@@ -123,6 +181,11 @@ public:
     float length;
     float frequencyHz;
     float dampingRatio;
+    Vec3 rA{}, rB{}, axis{1, 0, 0};
+    float effectiveMass = 0.0f;
+    float gamma = 0.0f;
+    float bias = 0.0f;
+    float accumulatedImpulse = 0.0f;
 
     SpringJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB, float length, float freqHz, float damping);
     JointType getType() const override { return JointType::SPRING; }
@@ -130,6 +193,7 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
+    Vec3 getReactionForce(float invDt) const override { return axis * (accumulatedImpulse * invDt); }
     void setLength(float l) override { length = l; }
     float getLength() const override { return length; }
     void setFrequencyHz(float f) override { frequencyHz = f; }
@@ -140,12 +204,31 @@ public:
     Vec3 getLocalAnchorA() const override { return localAnchorA; }
     void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
     Vec3 getLocalAnchorB() const override { return localAnchorB; }
+    void clearAccumulatedImpulse() override { accumulatedImpulse = 0.0f; }
 };
 
 class SliderJoint : public Joint {
 public:
     Vec3 localAnchorA, localAnchorB;
     Vec3 localAxisA;
+    Quat refRelQuat = Quat::identity();
+
+    bool enableLimit = false;
+    float lowerTranslation = 0.0f;
+    float upperTranslation = 0.0f;
+    bool enableMotor = false;
+    float motorSpeed = 0.0f;
+    float maxMotorForce = 0.0f;
+
+    Vec3 rA{}, rB{};
+    Vec3 worldAxis{1, 0, 0}, perp1{0, 1, 0}, perp2{0, 0, 1};
+    float linMass1 = 0.0f, linMass2 = 0.0f, axisMass = 0.0f;
+    float angMassInv[9] = {};
+    float linImpulse1 = 0.0f, linImpulse2 = 0.0f;
+    float motorImpulse = 0.0f, limitImpulse = 0.0f;
+    Vec3 angImpulse{};
+    int limitState = 0;
+    float currentDt = 1.0f / 60.0f;
 
     SliderJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB, Vec3 axisA);
     JointType getType() const override { return JointType::SLIDER; }
@@ -153,6 +236,22 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
+    Vec3 getReactionForce(float invDt) const override {
+        return (perp1 * linImpulse1 + perp2 * linImpulse2 + worldAxis * (motorImpulse + limitImpulse)) * invDt;
+    }
+    Vec3 getReactionTorque(float invDt) const override { return angImpulse * invDt; }
+    void clearAccumulatedImpulse() override {
+        linImpulse1 = linImpulse2 = motorImpulse = limitImpulse = 0.0f;
+        angImpulse = {};
+    }
+
+    float getJointTranslation() const override;
+    void setLimits(float lower, float upper, bool enabled = true) override {
+        lowerTranslation = lower; upperTranslation = upper; enableLimit = enabled;
+    }
+    void setMotor(float speed, float maxForce, bool enabled = true) override {
+        motorSpeed = speed; maxMotorForce = maxForce; enableMotor = enabled;
+    }
 };
 
 class GearJoint : public Joint {
@@ -160,6 +259,14 @@ public:
     Joint* joint1;
     Joint* joint2;
     float ratio;
+    float constant = 0.0f;
+
+    Body* bodyC = nullptr;
+    Body* bodyD = nullptr;
+    Vec3 j1LinA{}, j1AngA{}, j1LinB{}, j1AngB{};
+    Vec3 j2LinC{}, j2AngC{}, j2LinD{}, j2AngD{};
+    float effectiveMass = 0.0f;
+    float accumulatedImpulse = 0.0f;
 
     GearJoint(int id, Joint* j1, Joint* j2, float ratio);
     JointType getType() const override { return JointType::GEAR; }
@@ -169,4 +276,8 @@ public:
     void solvePosition() override;
     void setRatio(float r) override { ratio = r; }
     float getRatio() const override { return ratio; }
+    bool isConnectedTo(Body* body) const override {
+        return bodyA == body || bodyB == body || bodyC == body || bodyD == body;
+    }
+    void clearAccumulatedImpulse() override { accumulatedImpulse = 0.0f; }
 };

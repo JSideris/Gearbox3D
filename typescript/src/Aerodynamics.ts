@@ -6,6 +6,36 @@ export interface UniformAir {
 	speedOfSound?: number;
 }
 
+export interface AirGridOptions {
+	nx: number;
+	ny: number;
+	nz: number;
+	origin?: Vec3Like;
+	spacing?: number;
+	samples: number[] | Float32Array;
+	speedOfSound?: number;
+}
+
+export interface DragSurface3D {
+	localCenter: Vec3Like;
+	localNormal: Vec3Like;
+	area: number;
+}
+
+export interface PolarPoint3D {
+	alpha: number;
+	cl: number;
+	cd: number;
+}
+
+export interface LiftingSurface3D {
+	localCenter: Vec3Like;
+	localChordAxis: Vec3Like;
+	localNormalAxis: Vec3Like;
+	area: number;
+	polar: PolarPoint3D[];
+}
+
 export interface AerodynamicsOptions {
 	cd?: number;
 	referenceArea?: number;

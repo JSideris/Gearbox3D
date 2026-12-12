@@ -1,5 +1,5 @@
 import type { BuoyancyOptions, Submersion } from "./Buoyancy.js";
-import type { AerodynamicsOptions } from "./Aerodynamics.js";
+import type { AerodynamicsOptions, DragSurface3D, LiftingSurface3D } from "./Aerodynamics.js";
 import {
 	BODY_TYPE_OFFSET,
 	BODY_FLAGS_OFFSET,
@@ -375,6 +375,18 @@ export class Body {
 		}
 	}
 
+	setDragSurfaces(cd: number, surfaces: DragSurface3D[], shear = 0.0) {
+		if (!this.world.world.setDragSurfaces(this.internalId, cd, surfaces, shear)) {
+			throw new TypeError("Drag surfaces require a dynamic body");
+		}
+	}
+
+	setLiftingSurfaces(wings: LiftingSurface3D[]) {
+		if (!this.world.world.setLiftingSurfaces(this.internalId, wings)) {
+			throw new TypeError("Lifting surfaces require a dynamic body");
+		}
+	}
+
 	setBuoyancy(options: true | BuoyancyOptions = true) {
 		const opts = options === true ? {} : options;
 		if (!this.world.world.setBuoyancy(this.internalId, opts.linearDrag ?? 0, opts.angularDrag ?? 0)) {
@@ -459,6 +471,11 @@ export class Body {
 		};
 		const conj = { x: -this.qx, y: -this.qy, z: -this.qz, w: this.qw };
 		return quatRotate(conj, d);
+	}
+
+	worldDirectionToLocal(worldDir: Vec3Like): Vec3Like {
+		const conj = { x: -this.qx, y: -this.qy, z: -this.qz, w: this.qw };
+		return quatRotate(conj, worldDir);
 	}
 
 	getMemoryUsage(): number {

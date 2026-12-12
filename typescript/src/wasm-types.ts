@@ -45,6 +45,10 @@ export interface CppJoint {
 	getLocalAnchorA(): Vec3Like;
 	setLocalAnchorB(b: Vec3Like): void;
 	getLocalAnchorB(): Vec3Like;
+	setLimits(lower: number, upper: number, enabled: boolean): void;
+	setMotor(speed: number, maxEffort: number, enabled: boolean): void;
+	getJointAngle(): number;
+	getJointTranslation(): number;
 }
 
 export interface CppForceFieldDef {
@@ -78,6 +82,17 @@ export interface CppWorld {
 	getBodyCount(): number;
 	getFixtureCount(): number;
 	findFixtureIndex(id: number): number;
+
+	createConvexHullShape(vertices: number[] | Float32Array, indices?: number[] | Int32Array | null): number;
+	createTriangleMeshShape(vertices: number[] | Float32Array, indices: number[] | Int32Array): number;
+	createHeightfieldShape(
+		rows: number,
+		cols: number,
+		cellSizeX: number,
+		cellSizeZ: number,
+		heights: number[] | Float32Array,
+	): number;
+	releaseShape(handle: number): void;
 
 	updateBodyId(oldId: number, newId: number): void;
 	updateFixtureId(oldId: number, newId: number): void;
@@ -175,7 +190,20 @@ export interface CppWorld {
 	getSubmersion(bodyId: number): { volume: number; fraction: number; center: Vec3Like | null };
 
 	setAir(vx: number, vy: number, vz: number, density: number, speedOfSound: number): void;
+	setAirGrid(
+		nx: number,
+		ny: number,
+		nz: number,
+		ox: number,
+		oy: number,
+		oz: number,
+		spacing: number,
+		samples: number[] | Float32Array,
+		speedOfSound: number,
+	): boolean;
 	setAutomaticDrag(bodyId: number, cd: number, referenceArea: number, shear: number): boolean;
+	setDragSurfaces(bodyId: number, cd: number, surfaces: any[], shear: number): boolean;
+	setLiftingSurfaces(bodyId: number, wings: any[]): boolean;
 	disableAerodynamics(bodyId: number): void;
 
 	createForceField(def: CppForceFieldDef): number;

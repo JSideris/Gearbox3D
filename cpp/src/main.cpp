@@ -85,7 +85,11 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("setLocalAnchorA", &Joint::setLocalAnchorA)
         .function("getLocalAnchorA", &Joint::getLocalAnchorA)
         .function("setLocalAnchorB", &Joint::setLocalAnchorB)
-        .function("getLocalAnchorB", &Joint::getLocalAnchorB);
+        .function("getLocalAnchorB", &Joint::getLocalAnchorB)
+        .function("setLimits", &Joint::setLimits)
+        .function("setMotor", &Joint::setMotor)
+        .function("getJointAngle", &Joint::getJointAngle)
+        .function("getJointTranslation", &Joint::getJointTranslation);
 
     emscripten::class_<HingeJoint, emscripten::base<Joint>>("HingeJoint");
     emscripten::class_<BallSocketJoint, emscripten::base<Joint>>("BallSocketJoint");
@@ -112,6 +116,25 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("getBodyCount", &World::getBodyCount)
         .function("getFixtureCount", &World::getFixtureCount)
         .function("findFixtureIndex", &World::findFixtureIndex)
+        // Pooled 3D Shapes
+        .function("createConvexHullShape", emscripten::optional_override([](World& w, emscripten::val vertsVal, emscripten::val idxVal) {
+            std::vector<float> verts = emscripten::vecFromJSArray<float>(vertsVal);
+            std::vector<int> idx;
+            if (!idxVal.isUndefined() && !idxVal.isNull()) {
+                idx = emscripten::vecFromJSArray<int>(idxVal);
+            }
+            return w.createConvexHullShape(verts, idx);
+        }))
+        .function("createTriangleMeshShape", emscripten::optional_override([](World& w, emscripten::val vertsVal, emscripten::val idxVal) {
+            std::vector<float> verts = emscripten::vecFromJSArray<float>(vertsVal);
+            std::vector<int> idx = emscripten::vecFromJSArray<int>(idxVal);
+            return w.createTriangleMeshShape(verts, idx);
+        }))
+        .function("createHeightfieldShape", emscripten::optional_override([](World& w, int rows, int cols, float cellSizeX, float cellSizeZ, emscripten::val heightsVal) {
+            std::vector<float> heights = emscripten::vecFromJSArray<float>(heightsVal);
+            return w.createHeightfieldShape(rows, cols, cellSizeX, cellSizeZ, heights);
+        }))
+        .function("releaseShape", &World::releaseShape)
         // ID Defragmentation
         .function("updateBodyId", &World::updateBodyId)
         .function("updateFixtureId", &World::updateFixtureId)
@@ -148,7 +171,60 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
             return result;
         }))
         .function("setAir", &World::setAir)
+        .function("setAirGrid", emscripten::optional_override([](World& w, int nx, int ny, int nz, float ox, float oy, float oz, float spacing, emscripten::val samplesVal, float speedOfSound) {
+            AirGrid3D grid;
+            grid.nx = nx;
+            grid.ny = ny;
+            grid.nz = nz;
+            grid.origin = {ox, oy, oz};
+            grid.spacing = spacing;
+            grid.samples = emscripten::vecFromJSArray<float>(samplesVal);
+            return w.setAirGrid(std::move(grid), speedOfSound);
+        }))
         .function("setAutomaticDrag", &World::setAutomaticDrag)
+        .function("setDragSurfaces", emscripten::optional_override([](World& w, int bodyId, float cd, emscripten::val surfacesVal, float shear) {
+            std::vector<DragSurface3D> surfaces;
+            unsigned len = surfacesVal["length"].as<unsigned>();
+            surfaces.reserve(len);
+            for (unsigned i = 0; i < len; ++i) {
+                emscripten::val item = surfacesVal[i];
+                emscripten::val lc = item["localCenter"];
+                emscripten::val ln = item["localNormal"];
+                DragSurface3D s;
+                s.localCenter = {lc["x"].as<float>(), lc["y"].as<float>(), lc["z"].as<float>()};
+                s.localNormal = {ln["x"].as<float>(), ln["y"].as<float>(), ln["z"].as<float>()};
+                s.area = item["area"].as<float>();
+                surfaces.push_back(s);
+            }
+            return w.setDragSurfaces(bodyId, cd, surfaces, shear);
+        }))
+        .function("setLiftingSurfaces", emscripten::optional_override([](World& w, int bodyId, emscripten::val wingsVal) {
+            std::vector<LiftingSurface3D> wings;
+            unsigned len = wingsVal["length"].as<unsigned>();
+            wings.reserve(len);
+            for (unsigned i = 0; i < len; ++i) {
+                emscripten::val item = wingsVal[i];
+                emscripten::val lc = item["localCenter"];
+                emscripten::val chord = item["localChordAxis"];
+                emscripten::val norm = item["localNormalAxis"];
+                LiftingSurface3D wing;
+                wing.localCenter = {lc["x"].as<float>(), lc["y"].as<float>(), lc["z"].as<float>()};
+                wing.localChordAxis = {chord["x"].as<float>(), chord["y"].as<float>(), chord["z"].as<float>()};
+                wing.localNormalAxis = {norm["x"].as<float>(), norm["y"].as<float>(), norm["z"].as<float>()};
+                wing.area = item["area"].as<float>();
+                emscripten::val polarVal = item["polar"];
+                if (!polarVal.isUndefined() && !polarVal.isNull()) {
+                    unsigned pLen = polarVal["length"].as<unsigned>();
+                    wing.polar.reserve(pLen);
+                    for (unsigned p = 0; p < pLen; ++p) {
+                        emscripten::val pt = polarVal[p];
+                        wing.polar.push_back({pt["alpha"].as<float>(), pt["cl"].as<float>(), pt["cd"].as<float>()});
+                    }
+                }
+                wings.push_back(std::move(wing));
+            }
+            return w.setLiftingSurfaces(bodyId, wings);
+        }))
         .function("disableAerodynamics", &World::disableAerodynamics)
         .function("createForceField", &World::createForceField)
         .function("updateForceField", &World::updateForceField)

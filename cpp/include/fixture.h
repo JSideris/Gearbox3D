@@ -28,7 +28,7 @@ public:
     ObjectShape shape = ObjectShape::SPHERE;
     int shapeHandle = -1; // Index into World::shapePool for ConvexHull / Mesh / Heightfield
     Aabb aabb;
-    BvhNode* bvhNode = nullptr;
+    int32_t bvhNode = -1;
 
     Fixture(World& world, int id, int worldIndex, Body* body, emscripten_val options);
     ~Fixture();

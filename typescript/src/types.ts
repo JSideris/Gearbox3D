@@ -71,6 +71,7 @@ export interface BodyOptions {
 	density?: number;
 	isSensor?: boolean;
 	sensorContacts?: boolean;
+	shapeHandle?: number;
 	fixtures?: FixtureOptions[];
 }
 
@@ -104,6 +105,7 @@ export interface FixtureOptions {
 	isSensor?: boolean;
 	wantsEvents?: boolean;
 	sensorContacts?: boolean;
+	shapeHandle?: number;
 }
 
 export interface JointOptions {
@@ -118,6 +120,15 @@ export interface JointOptions {
 	frequencyHz?: number;
 	dampingRatio?: number;
 	ratio?: number;
+	enableLimit?: boolean;
+	lowerAngle?: number;
+	upperAngle?: number;
+	lowerTranslation?: number;
+	upperTranslation?: number;
+	enableMotor?: boolean;
+	motorSpeed?: number;
+	maxMotorTorque?: number;
+	maxMotorForce?: number;
 }
 
 export interface QueryOptions {

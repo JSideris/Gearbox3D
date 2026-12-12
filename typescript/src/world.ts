@@ -1,5 +1,5 @@
 import type { FlatWater } from "./Buoyancy.js";
-import { finite, uniformAirProperties, type UniformAir } from "./Aerodynamics.js";
+import { finite, uniformAirProperties, type UniformAir, type AirGridOptions } from "./Aerodynamics.js";
 import { BODY_ID_OFFSET, FIXTURE_ID_OFFSET, MAX_BODIES, MAX_FIXTURES, QUERY_FLAGS } from "./constants.js";
 import { BufferView } from "./BufferAccessor.js";
 import { Body } from "./Body.js";
@@ -259,6 +259,46 @@ export class World {
 		this.world.setAir(finite(velocity.x), finite(velocity.y), finite(velocity.z), density, speedOfSound);
 	}
 
+	setAirGrid(grid: AirGridOptions): boolean {
+		const origin = grid.origin ?? { x: 0, y: 0, z: 0 };
+		const spacing = finite(grid.spacing ?? 1.0);
+		const speedOfSound = finite(grid.speedOfSound ?? 343);
+		return this.world.setAirGrid(
+			grid.nx,
+			grid.ny,
+			grid.nz,
+			finite(origin.x),
+			finite(origin.y),
+			finite(origin.z),
+			spacing,
+			grid.samples,
+			speedOfSound,
+		);
+	}
+
+	// --- Pooled 3D Shapes ---
+	createConvexHullShape(vertices: number[] | Float32Array, indices?: number[] | Int32Array): number {
+		return this.world.createConvexHullShape(vertices, indices ?? null);
+	}
+
+	createTriangleMeshShape(vertices: number[] | Float32Array, indices: number[] | Int32Array): number {
+		return this.world.createTriangleMeshShape(vertices, indices);
+	}
+
+	createHeightfieldShape(
+		rows: number,
+		cols: number,
+		cellSizeX: number,
+		cellSizeZ: number,
+		heights: number[] | Float32Array,
+	): number {
+		return this.world.createHeightfieldShape(rows, cols, cellSizeX, cellSizeZ, heights);
+	}
+
+	releaseShape(handle: number): void {
+		this.world.releaseShape(handle);
+	}
+
 	createForceField(options: ForceFieldOptions): ForceField {
 		return new ForceField(this, options);
 	}
@@ -305,6 +345,12 @@ export class World {
 		for (const b of joint.getConnectedBodies()) {
 			const idx = b.joints.indexOf(joint);
 			if (idx !== -1) b.joints.splice(idx, 1);
+		}
+		// Clean up any GearJoints referencing this joint (mirroring C++ World::removeJoint)
+		for (const candidate of Object.values(this.jointsByInternalId)) {
+			if (candidate instanceof GearJoint && (candidate.joint1 === joint || candidate.joint2 === joint)) {
+				this.removeJointInternal(candidate);
+			}
 		}
 	}
 
@@ -359,8 +405,12 @@ export class World {
 	createHingeJoint(bodyA: Body, bodyB: Body, options: JointOptions = {}): HingeJoint {
 		const internalId = this.getNextInternalJointId();
 		const { anchorA, anchorB } = this.resolveAnchors(bodyA, bodyB, options);
-		const axisA = options.axisA ?? options.worldAxis ?? { x: 0, y: 1, z: 0 };
-		const axisB = options.axisB ?? options.worldAxis ?? { x: 0, y: 1, z: 0 };
+		const axisA =
+			options.axisA ??
+			(options.worldAxis ? bodyA.worldDirectionToLocal(options.worldAxis) : { x: 0, y: 1, z: 0 });
+		const axisB =
+			options.axisB ??
+			(options.worldAxis ? bodyB.worldDirectionToLocal(options.worldAxis) : { x: 0, y: 1, z: 0 });
 		this.world.createHingeJoint(
 			internalId,
 			bodyA.internalId,
@@ -379,6 +429,12 @@ export class World {
 			axisB.z,
 		);
 		const joint = new HingeJoint(internalId, this, bodyA, bodyB, anchorA, anchorB, axisA, axisB, options.id);
+		if (options.enableLimit || options.lowerAngle !== undefined || options.upperAngle !== undefined) {
+			joint.setLimits(options.lowerAngle ?? 0, options.upperAngle ?? 0, options.enableLimit ?? true);
+		}
+		if (options.enableMotor || options.motorSpeed !== undefined || options.maxMotorTorque !== undefined) {
+			joint.setMotor(options.motorSpeed ?? 0, options.maxMotorTorque ?? 0, options.enableMotor ?? true);
+		}
 		this.jointsByInternalId[internalId] = joint;
 		if (options.id !== undefined) this.jointsById[options.id] = joint;
 		return joint;
@@ -476,7 +532,9 @@ export class World {
 	createSliderJoint(bodyA: Body, bodyB: Body, options: JointOptions = {}): SliderJoint {
 		const internalId = this.getNextInternalJointId();
 		const { anchorA, anchorB } = this.resolveAnchors(bodyA, bodyB, options);
-		const axisA = options.axisA ?? options.worldAxis ?? { x: 1, y: 0, z: 0 };
+		const axisA =
+			options.axisA ??
+			(options.worldAxis ? bodyA.worldDirectionToLocal(options.worldAxis) : { x: 1, y: 0, z: 0 });
 		this.world.createSliderJoint(
 			internalId,
 			bodyA.internalId,
@@ -492,6 +550,12 @@ export class World {
 			axisA.z,
 		);
 		const joint = new SliderJoint(internalId, this, bodyA, bodyB, anchorA, anchorB, axisA, options.id);
+		if (options.enableLimit || options.lowerTranslation !== undefined || options.upperTranslation !== undefined) {
+			joint.setLimits(options.lowerTranslation ?? 0, options.upperTranslation ?? 0, options.enableLimit ?? true);
+		}
+		if (options.enableMotor || options.motorSpeed !== undefined || options.maxMotorForce !== undefined) {
+			joint.setMotor(options.motorSpeed ?? 0, options.maxMotorForce ?? 0, options.enableMotor ?? true);
+		}
 		this.jointsByInternalId[internalId] = joint;
 		if (options.id !== undefined) this.jointsById[options.id] = joint;
 		return joint;
