@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="gearbox-site-root" content=".." />
+    <title>Docs — Gearbox3D</title>
+    <meta
+      name="description"
+      content="Gearbox3D documentation, architecture guides, and quickstart for npm and standalone HTML."
+    />
+    <link rel="icon" href="../mark.svg" />
+    <link rel="stylesheet" href="../style.css" />
+    <script type="module" src="../assets/docs.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 0a12 12 0 0 0-3.8 23.4c.6.1.8-.26.8-.58v-2.25c-3.34.73-4-1.42-4-1.42-.55-1.38-1.34-1.75-1.34-1.75-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .1-.78.41-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.13-.31-.54-1.53.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.65.24 2.87.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.63-5.49 5.93.43.37.82 1.1.82 2.22v3.31c0 .32.2.69.82.58A12 12 0 0 0 12 0"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap">
+        <a class="brand" data-home-link href="../"
+          ><img src="../mark.svg" width="33" alt="" />Gearbox3D</a
+        >
+        <nav aria-label="Primary">
+          <a data-route="home" href="../">Home</a>
+          <a data-route="examples" href="../examples/">Examples</a>
+          <a data-route="benchmarks" href="../benchmarks/">Benchmarks</a>
+          <a data-route="docs" href="../docs/" aria-current="page">Docs</a>
+        </nav>
+        <a class="git" href="https://github.com/JSideris/Gearbox3D"
+          ><svg><use href="#github" /></svg>GitHub <span>↗</span></a
+        >
+      </div>
+    </header>
+    <main class="wrap page-main">
+      <div class="page-head">
+        <div>
+          <div class="label">Documentation</div>
+          <h1 class="page-title">Gearbox3D Guides &amp; API</h1>
+          <p>
+            Start a WebAssembly SIMD 3D physics world in seconds, explore the
+            zero-copy SoA memory model, or run scenarios headlessly in Node.
+          </p>
+        </div>
+      </div>
+
+      <section class="panel-block">
+        <h2>Core References</h2>
+        <div class="docs-grid">
+          <a
+            class="doc-card"
+            href="https://github.com/JSideris/Gearbox3D/blob/master/docs/overview.md"
+          >
+            <small>01 / API</small>
+            <h3>API Overview ↗</h3>
+            <p>
+              Bodies, fixtures, shapes, joints, buoyancy, aerodynamics, and
+              spatial queries in TypeScript.
+            </p>
+          </a>
+          <a
+            class="doc-card"
+            href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-pipeline.md"
+          >
+            <small>02 / SOLVER</small>
+            <h3>Simulation Pipeline ↗</h3>
+            <p>
+              Interleaved PGS solver order, persistent 4-point manifolds, and 3D
+              Kinematic Restitution Balancing (KRB).
+            </p>
+          </a>
+          <a
+            class="doc-card"
+            href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-wasm-memory.md"
+          >
+            <small>03 / MEMORY</small>
+            <h3>WASM Memory Layout ↗</h3>
+            <p>
+              Dense SoA typed-array buffers, ShapePool handles, and automatic
+              heap-growth view refresh.
+            </p>
+          </a>
+          <a
+            class="doc-card"
+            href="../examples/?scene=seven-box-stack&preset=reference&seed=1"
+          >
+            <small>04 / LIVE</small>
+            <h3>Seven-Box Stack Demo ↗</h3>
+            <p>
+              Inspect the canonical stacking stability scenario in showcase,
+              interactive, or debug wireframe mode.
+            </p>
+          </a>
+        </div>
+      </section>
+
+      <section class="panel-block">
+        <h2>Quickstart</h2>
+        <div class="docs-quickstart">
+          <div>
+            <p>
+              Install via <code>npm install gearbox3d</code> or drop the
+              standalone bundle beside an HTML file.
+            </p>
+            <div class="actions">
+              <a
+                class="btn primary"
+                id="package"
+                href="https://www.npmjs.com/package/gearbox3d"
+                >View on npm ↗</a
+              >
+              <a class="btn" href="../benchmarks/">Adapter Matrix</a>
+            </div>
+          </div>
+          <div class="snippet">
+            <div>
+              <button id="npm" aria-pressed="true">npm</button
+              ><button id="standalone" aria-pressed="false">
+                Standalone HTML</button
+              ><button id="copy" data-copy="pre code">Copy</button>
+            </div>
+            <pre><code>&lt;script src="gearbox3d.js"&gt;&lt;/script&gt;
+&lt;script type="module"&gt;
+  const engine = window.gearbox3d;
+  await engine.init({ mode: "st" });
+  const world = engine.createWorld();
+  world.setGravity(0, -9.81, 0);
+  world.setTimeStep(1 / 60);
+
+  const ball = world.createBody({
+    id: 1, y: 10, radius: 0.5,
+    shape: engine.shapes.SPHERE, density: 1
+  });
+
+  for (let i = 0; i &lt; 60; i++) world.step();
+  document.body.textContent = ball.y.toFixed(2) + " m";
+  world.destroy();
+&lt;/script&gt;</code></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" data-home-link href="../"
+        ><img width="26" src="../mark.svg" alt="" />Gearbox3D</a
+      ><a href="https://gearbox2d.com/">Gearbox2D ↗</a
+      ><a href="#top">Back to top ↑</a>
+    </footer>
+  </body>
+</html>

@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="gearbox-site-root" content="." />
     <title>Gearbox3D — Real-time 3D physics for the web</title>
     <meta
       name="description"
@@ -23,7 +24,7 @@
     <link rel="icon" href="mark.svg" />
     <link rel="stylesheet" href="style.css" />
     <script defer src="gearbox3d.js"></script>
-    <script defer src="main.js"></script>
+    <script type="module" src="assets/home.js"></script>
   </head>
   <body id="top">
     <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
@@ -41,12 +42,14 @@
     </svg>
     <header>
       <div class="wrap">
-        <a class="brand" href="#top"
+        <a class="brand" data-home-link href="./"
           ><img src="mark.svg" width="33" alt="" />Gearbox3D</a
         >
-        <nav>
-          <a href="#demos">Demos</a><a href="#engine">Engine</a
-          ><a href="#docs">Documentation</a>
+        <nav aria-label="Primary">
+          <a data-route="home" href="./" aria-current="page">Home</a>
+          <a data-route="examples" href="examples/">Examples</a>
+          <a data-route="benchmarks" href="benchmarks/">Benchmarks</a>
+          <a data-route="docs" href="docs/">Docs</a>
         </nav>
         <a class="git" href="https://github.com/JSideris/Gearbox3D"
           ><svg><use href="#github" /></svg>GitHub <span>↗</span></a
@@ -64,9 +67,9 @@
               WebAssembly SIMD, with a zero-copy TypeScript API.
             </p>
             <div class="actions">
-              <a class="btn primary" href="#docs"
+              <a class="btn primary" href="docs/"
                 >Get started <svg><use href="#arrow" /></svg></a
-              ><a class="btn" href="#demos"
+              ><a class="btn" href="examples/"
                 ><svg><use href="#play" /></svg>Explore demos</a
               >
             </div>
@@ -234,7 +237,7 @@
       </section>
     </main>
     <footer class="wrap">
-      <a class="brand" href="#top"
+      <a class="brand" data-home-link href="./"
         ><img width="26" src="mark.svg" alt="" />Gearbox3D</a
       ><a href="https://gearbox2d.com/">Gearbox2D ↗</a
       ><a href="#top">Back to top ↑</a>

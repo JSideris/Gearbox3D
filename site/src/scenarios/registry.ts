@@ -1,0 +1,152 @@
+import {
+  boxTowerScenario,
+  sphereDropScenario,
+  zeroGravityScenario,
+} from "./home-scenes.js";
+import { sevenBoxStackScenario } from "./seven-box-stack.js";
+import type {
+  ParameterSpec,
+  ParameterValue,
+  ResolvedScenarioConfig,
+  ScenarioDefinition,
+  ScenarioFilter,
+  ScenarioOverrides,
+} from "./types.js";
+
+const REGISTERED_SCENARIOS: ScenarioDefinition[] = [
+  sevenBoxStackScenario,
+  zeroGravityScenario,
+  boxTowerScenario,
+  sphereDropScenario,
+];
+
+export const SCENARIO_REGISTRY: ReadonlyMap<string, ScenarioDefinition> =
+  new Map(REGISTERED_SCENARIOS.map((s) => [s.id, s]));
+
+export function getScenario(id: string): ScenarioDefinition | undefined {
+  return SCENARIO_REGISTRY.get(id);
+}
+
+export function listScenarios(filter?: ScenarioFilter): ScenarioDefinition[] {
+  let list = Array.from(SCENARIO_REGISTRY.values());
+  if (!filter) return list;
+  if (filter.category) {
+    list = list.filter((s) => s.category === filter.category);
+  }
+  if (filter.tag) {
+    const tag = filter.tag;
+    list = list.filter((s) => s.tags.includes(tag));
+  }
+  if (filter.capability) {
+    const cap = filter.capability;
+    list = list.filter((s) => s.requiredCapabilities.includes(cap));
+  }
+  return list;
+}
+
+function coerceParam(
+  spec: ParameterSpec,
+  raw: ParameterValue | undefined,
+): ParameterValue {
+  if (raw === undefined) return spec.default;
+  if (spec.type === "boolean") {
+    if (typeof raw === "boolean") return raw;
+    if (typeof raw === "string") return raw === "true" || raw === "1";
+    return Boolean(raw);
+  }
+  if (spec.type === "enum") {
+    const str = String(raw);
+    if (spec.options && spec.options.some((o) => o.value === str)) {
+      return str;
+    }
+    return spec.default;
+  }
+  const num = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(num)) return spec.default;
+  let clamped = num;
+  if (spec.min !== undefined && clamped < spec.min) clamped = spec.min;
+  if (spec.max !== undefined && clamped > spec.max) clamped = spec.max;
+  return clamped;
+}
+
+export function resolveScenarioConfig(
+  id: string,
+  overrides: ScenarioOverrides = {},
+): ResolvedScenarioConfig {
+  const scenario = getScenario(id);
+  if (!scenario) {
+    throw new Error(`Unknown scenario "${id}"`);
+  }
+
+  const requestedPresetId = overrides.presetId ?? scenario.referencePresetId;
+  const preset = scenario.presets.find((p) => p.id === requestedPresetId);
+  if (!preset) {
+    throw new Error(
+      `Unknown preset "${requestedPresetId}" for scenario "${id}"`,
+    );
+  }
+
+  const refPreset =
+    scenario.presets.find((p) => p.id === scenario.referencePresetId) ??
+    scenario.presets[0];
+
+  const resolvedParams: Record<string, ParameterValue> = {};
+  for (const spec of scenario.parameters) {
+    const baseVal =
+      preset.params[spec.key] !== undefined
+        ? preset.params[spec.key]
+        : spec.default;
+    const overrideVal = overrides.params?.[spec.key];
+    resolvedParams[spec.key] = coerceParam(
+      spec,
+      overrideVal !== undefined ? overrideVal : baseVal,
+    );
+  }
+
+  const seed =
+    overrides.seed !== undefined && Number.isFinite(overrides.seed)
+      ? Math.trunc(overrides.seed) >>> 0
+      : preset.seed >>> 0;
+
+  const dt =
+    overrides.dt !== undefined && Number.isFinite(overrides.dt) && overrides.dt > 0
+      ? overrides.dt
+      : preset.dt || scenario.defaultDt;
+
+  const targetSteps =
+    overrides.targetSteps !== undefined &&
+    Number.isFinite(overrides.targetSteps) &&
+    overrides.targetSteps >= 0
+      ? Math.trunc(overrides.targetSteps)
+      : preset.targetSteps;
+
+  let referenceValid =
+    Boolean(refPreset?.isReference) &&
+    seed === (refPreset.seed >>> 0) &&
+    Math.abs(dt - refPreset.dt) <= 1e-12;
+
+  if (referenceValid) {
+    for (const spec of scenario.parameters) {
+      if (spec.invalidatesReference === false) continue;
+      const refVal =
+        refPreset.params[spec.key] !== undefined
+          ? refPreset.params[spec.key]
+          : spec.default;
+      if (resolvedParams[spec.key] !== refVal) {
+        referenceValid = false;
+        break;
+      }
+    }
+  }
+
+  return {
+    scenario,
+    preset,
+    presetId: preset.id,
+    seed,
+    dt,
+    targetSteps,
+    params: resolvedParams,
+    referenceValid,
+  };
+}

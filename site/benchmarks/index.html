@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="gearbox-site-root" content=".." />
+    <title>Benchmarks — Gearbox3D</title>
+    <meta
+      name="description"
+      content="Gearbox3D benchmark adapter contract, capability matrix, translation rules, and reproducible workload probe."
+    />
+    <link rel="icon" href="../mark.svg" />
+    <link rel="stylesheet" href="../style.css" />
+    <script defer src="../gearbox3d.js"></script>
+    <script type="module" src="../assets/benchmarks.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 0a12 12 0 0 0-3.8 23.4c.6.1.8-.26.8-.58v-2.25c-3.34.73-4-1.42-4-1.42-.55-1.38-1.34-1.75-1.34-1.75-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .1-.78.41-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.13-.31-.54-1.53.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.65.24 2.87.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.63-5.49 5.93.43.37.82 1.1.82 2.22v3.31c0 .32.2.69.82.58A12 12 0 0 0 12 0"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap">
+        <a class="brand" data-home-link href="../"
+          ><img src="../mark.svg" width="33" alt="" />Gearbox3D</a
+        >
+        <nav aria-label="Primary">
+          <a data-route="home" href="../">Home</a>
+          <a data-route="examples" href="../examples/">Examples</a>
+          <a data-route="benchmarks" href="../benchmarks/" aria-current="page"
+            >Benchmarks</a
+          >
+          <a data-route="docs" href="../docs/">Docs</a>
+        </nav>
+        <a class="git" href="https://github.com/JSideris/Gearbox3D"
+          ><svg><use href="#github" /></svg>GitHub <span>↗</span></a
+        >
+      </div>
+    </header>
+    <main class="wrap page-main">
+      <div class="page-head">
+        <div>
+          <div class="label">Benchmark foundation</div>
+          <h1 class="page-title">Adapter &amp; Workload Probe</h1>
+          <p>
+            Every benchmark executes through the typed
+            <code>PhysicsEngineAdapter</code> contract with explicit capability
+            reporting and zero silent substitutions.
+          </p>
+        </div>
+      </div>
+
+      <section class="panel-block">
+        <h2>Runtime Execution Environment</h2>
+        <div id="bench-runtime" class="badge-row">
+          <span class="badge">Loading WASM runtime…</span>
+        </div>
+      </section>
+
+      <section class="panel-block">
+        <h2>Canonical Probe: <code>seven-box-stack</code></h2>
+        <div class="workbench-bar">
+          <label class="field field-small">
+            <span>Steps</span>
+            <input
+              id="bench-steps"
+              type="number"
+              min="1"
+              max="2000"
+              value="300"
+            />
+          </label>
+          <button type="button" class="pill-btn pill-primary" id="bench-run">
+            Run Adapter Probe
+          </button>
+          <button type="button" class="pill-btn" id="bench-csv" disabled>
+            Export CSV
+          </button>
+          <a
+            class="pill-btn"
+            href="../examples/?scene=seven-box-stack&preset=reference&seed=1"
+            >Inspect in Examples ↗</a
+          >
+        </div>
+        <div id="bench-output"></div>
+      </section>
+
+      <section class="panel-block">
+        <h2>Gearbox3D Capability Matrix</h2>
+        <div class="table-wrap">
+          <table class="capability-table">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th>Status</th>
+                <th>Translation &amp; Implementation Notes</th>
+              </tr>
+            </thead>
+            <tbody id="bench-cap-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel-block">
+        <h2>Engine Translation Specification</h2>
+        <div id="bench-translation" class="translation-grid"></div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" data-home-link href="../"
+        ><img width="26" src="../mark.svg" alt="" />Gearbox3D</a
+      ><a href="https://gearbox2d.com/">Gearbox2D ↗</a
+      ><a href="#top">Back to top ↑</a>
+    </footer>
+  </body>
+</html>
