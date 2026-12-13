@@ -1,6 +1,6 @@
 {
   "name": "gearbox3d",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A 3D rigid-body physics engine with TypeScript interface and WebAssembly SIMD core",
   "main": "dist/js/gearbox.js",
   "types": "dist/js/gearbox.d.ts",
@@ -21,7 +21,12 @@
     "test:wasm": "node scripts/wasm-smoke-test.mjs",
     "test": "npm run test:cpp && npm run test:ts && npm run test:wasm",
     "bench:cpp": "make benchmark -B",
-    "bench": "npm run bench:cpp"
+    "bench": "npm run bench:cpp",
+    "prepublishOnly": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JSideris/Gearbox3D.git"
   },
   "files": [
     "dist/js",
@@ -29,6 +34,9 @@
     "dist/standalone",
     "typescript/src",
     "README.md",
+    "LICENSE",
+    "TRADEMARKS.md",
+    "THIRD_PARTY_NOTICES.md",
     "docs"
   ],
   "keywords": [
@@ -45,6 +53,9 @@
   ],
   "author": "Joshua Sideris",
   "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/JSideris/Gearbox3D/issues"
+  },
   "devDependencies": {
     "@types/jest": "^29.5.0",
     "@types/node": "^22.0.0",

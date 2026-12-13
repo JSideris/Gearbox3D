@@ -10,6 +10,14 @@ TEST_SRC = $(wildcard $(TEST_DIR)/*.cpp)
 BENCH_SRC = $(wildcard $(BENCH_DIR)/*.cpp)
 GTEST_LIBS = -lgtest -lgtest_main
 
+# Optional custom Google Test paths (CI sets these; system gtest when unset)
+ifdef GTEST_DIR
+GTEST_INC = -I$(GTEST_DIR)/include
+endif
+ifdef GTEST_LIB_DIR
+GTEST_LIBS := -L$(GTEST_LIB_DIR) $(GTEST_LIBS)
+endif
+
 # Compilers (auto-fallback to sibling emsdk if em++ is not in PATH)
 EMCC := $(shell command -v em++ 2>/dev/null || echo ../emsdk/upstream/emscripten/em++)
 CXX = g++
@@ -40,8 +48,8 @@ MT_FLAGS = -flto -pthread -s PTHREAD_POOL_SIZE=4 -s ALLOW_MEMORY_GROWTH=1 -s MAX
 # HEAP8 is reassigned on the module each time the heap grows (emscripten updateMemoryViews).
 ST_FLAGS = -s ALLOW_MEMORY_GROWTH=1 -s MAXIMUM_MEMORY=536870912 -s EXPORTED_RUNTIME_METHODS=HEAP8
 
-GTEST_FLAGS = $(STD_FLAGS) -O2 -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -pthread -DGEARBOX_MT $(KRB_FLAGS)
-GTEST_FLAGS_ST = $(STD_FLAGS) -O2 -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -pthread $(KRB_FLAGS)
+GTEST_FLAGS = $(STD_FLAGS) -O2 -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) $(GTEST_INC) -pthread -DGEARBOX_MT $(KRB_FLAGS)
+GTEST_FLAGS_ST = $(STD_FLAGS) -O2 -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) $(GTEST_INC) -pthread $(KRB_FLAGS)
 BENCH_FLAGS = $(STD_FLAGS) -O3 -march=native -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -pthread -DGEARBOX_MT $(KRB_FLAGS)
 
 all: wasm
