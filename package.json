@@ -27,6 +27,7 @@
     "dist/standalone",
     "typescript/src",
     "README.md",
+    "LICENSE",
     "docs"
   ],
   "keywords": [
