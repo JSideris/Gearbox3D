@@ -1,6 +1,6 @@
 {
   "name": "gearbox3d",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A 3D rigid-body physics engine with TypeScript interface and WebAssembly SIMD core",
   "main": "dist/js/gearbox.js",
   "types": "dist/js/gearbox.d.ts",
