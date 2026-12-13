@@ -873,4 +873,65 @@ describe("Phase E — Gearbox3DDebugRenderer", () => {
     debug.dispose();
     expect(scene.children.length).toBe(0);
   });
+
+  test("replaces visuals after world.clear() even when internalIds reset to 1, 2, ...", () => {
+    const { world } = createMockWorld();
+    const { THREE, scene } = createMockThree();
+    const debug = new Gearbox3DDebugRenderer(THREE, scene, world);
+
+    // Scene 1: Plane (internalId=1) + Box (internalId=2)
+    world.createBody({
+      id: 1,
+      type: C.BODY_TYPES.FIXED_OBJECT,
+      shape: C.SHAPES.PLANE,
+      nx: 0,
+      ny: 1,
+      nz: 0,
+    });
+    world.createBody({
+      id: 10,
+      shape: C.SHAPES.BOX,
+      width: 1,
+      height: 1,
+      depth: 1,
+    });
+    debug.sync(1.0);
+
+    const root = scene.children[0];
+    expect(root.children.length).toBe(2);
+    const oldPlaneMesh = root.children[0].children[0];
+    const oldBoxMesh = root.children[1].children[0];
+    expect(oldPlaneMesh.geometry.type).toBe("PlaneGeometry");
+    expect(oldBoxMesh.geometry.type).toBe("BoxGeometry");
+
+    // Clear world -> resets nextInternalBodyId & nextInternalFixtureId back to 1
+    world.clear();
+
+    // Scene 2: Heightfield (internalId=1) + Sphere (internalId=2)
+    const hfHandle = world.createHeightfieldShape(2, 2, 2, 2, [0, 1, 0, 1]);
+    world.createBody({
+      id: 1,
+      type: C.BODY_TYPES.FIXED_OBJECT,
+      shape: C.SHAPES.HEIGHTFIELD,
+      shapeHandle: hfHandle,
+    });
+    world.createBody({
+      id: 2,
+      shape: C.SHAPES.SPHERE,
+      radius: 0.75,
+    });
+    debug.sync(1.0);
+
+    // Old meshes MUST have been disposed and replaced with the new scene's geometries
+    expect(oldPlaneMesh.geometry.dispose).toHaveBeenCalled();
+    expect(oldBoxMesh.geometry.dispose).toHaveBeenCalled();
+    expect(root.children.length).toBe(2);
+    const geomTypes = root.children.map(
+      (g: any) => g.children[0].geometry.type,
+    );
+    expect(geomTypes).toContain("BufferGeometry");
+    expect(geomTypes).toContain("SphereGeometry");
+    expect(geomTypes).not.toContain("PlaneGeometry");
+    expect(geomTypes).not.toContain("BoxGeometry");
+  });
 });

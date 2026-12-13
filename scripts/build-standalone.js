@@ -45,7 +45,8 @@ async function build() {
             define: {
                 '__WASM_MT_PATCH_BASE64__': JSON.stringify(wasmMTPatchBase64),
                 '__WASM_ST_BASE64__': JSON.stringify(wasmSTBase64),
-                'import.meta.url': 'undefined'
+                // Emscripten resolves a URL even when the WASM bytes are embedded.
+                'import.meta.url': 'globalThis.location.href'
             },
             loader: {
                 '.ts': 'ts'

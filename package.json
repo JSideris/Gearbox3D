@@ -12,6 +12,8 @@
     "build:ts": "tsc",
     "build:standalone": "node scripts/build-standalone.js",
     "build": "npm run build:cpp && npm run build:ts && npm run build:standalone",
+    "build:site": "node site/build.cjs",
+    "preview:site": "npm run build:site && esbuild --servedir=dist/site --serve=127.0.0.1:8872",
     "dev": "tsc --watch",
     "test:cpp": "make test -B",
     "test:cpp:st": "make test-st -B",

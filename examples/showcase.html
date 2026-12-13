@@ -60,7 +60,9 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.webgpu.js",
+        "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.webgpu.js",
+        "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.tsl.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
       }
     }
@@ -82,24 +84,13 @@
 
     async function createRenderer() {
       const params = new URLSearchParams(window.location.search);
-      if (navigator.gpu && params.get("renderer") !== "webgl") {
-        try {
-          const webgpuMod = await import("https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.webgpu.js");
-          if (webgpuMod?.WebGPURenderer) {
-            const gpuRenderer = new webgpuMod.WebGPURenderer({ antialias: true });
-            gpuRenderer.setSize(window.innerWidth, window.innerHeight);
-            gpuRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-            await gpuRenderer.init();
-            return { renderer: gpuRenderer, backend: "WebGPU" };
-          }
-        } catch (_err) {
-          // Clean fallback to WebGLRenderer
-        }
-      }
-      const glRenderer = new THREE.WebGLRenderer({ antialias: true });
-      glRenderer.setSize(window.innerWidth, window.innerHeight);
-      glRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      return { renderer: glRenderer, backend: "WebGL" };
+      const forceWebGL = params.get("renderer") === "webgl";
+      const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      await renderer.init();
+      const backend = renderer.backend?.isWebGPUBackend ? "WebGPU" : "WebGL2";
+      return { renderer, backend };
     }
 
     const { renderer, backend } = await createRenderer();
@@ -110,12 +101,13 @@
     controls.target.set(0, 3, 0);
     controls.update();
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.9));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2.2);
     dirLight.position.set(10, 18, 12);
     scene.add(dirLight);
-    const rimLight = new THREE.DirectionalLight(0x58a6ff, 0.35);
-    rimLight.position.set(-10, 8, -10);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
+    rimLight.position.set(-10, 10, -10);
     scene.add(rimLight);
     scene.add(new THREE.GridHelper(40, 40, 0x30363d, 0x161b22));
 
@@ -195,10 +187,36 @@
       ];
     }
 
+    const STEP_TIMING_WINDOW = 60;
+    const stepTimesUs = new Float64Array(STEP_TIMING_WINDOW);
+    let stepTimingWriteIdx = 0;
+    let stepTimingCount = 0;
+
+    function resetStepTiming() {
+      stepTimesUs.fill(0);
+      stepTimingWriteIdx = 0;
+      stepTimingCount = 0;
+    }
+
+    function recordStepTimeUs(us) {
+      stepTimesUs[stepTimingWriteIdx] = us;
+      stepTimingWriteIdx = (stepTimingWriteIdx + 1) % STEP_TIMING_WINDOW;
+      if (stepTimingCount < STEP_TIMING_WINDOW) stepTimingCount++;
+    }
+
+    function getAverageStepUs() {
+      if (stepTimingCount === 0) return 0;
+      let sum = 0;
+      for (let i = 0; i < stepTimingCount; i++) sum += stepTimesUs[i];
+      return sum / stepTimingCount;
+    }
+
     function loadScene(name) {
       currentScene = name;
       nextDynamicId = 1000;
+      resetStepTiming();
       world.clear();
+      debug.clear();
       world.clearWater();
       world.setTimeStep(FIXED_DT);
       world.setAir({ density: 0, velocity: { x: 0, y: 0, z: 0 } });
@@ -220,7 +238,7 @@
       }
 
       if (name === "stack") {
-        setCamera([0, 6.5, 14], [0, 3.5, 0]);
+        setCamera([7.5, 6.5, 13.5], [0, 3.5, 0]);
         for (let i = 0; i < 7; i++) {
           world.createBody({
             id: 10 + i,
@@ -275,7 +293,7 @@
         // 1. Pendulum (BallSocket + Distance)
         const pAnchor = world.createBody({
           id: 10, type: gearbox.bodyTypes.FIXED_OBJECT,
-          x: -5.5, y: 7.0, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.22,
+          x: -5.5, y: 7.0, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.22, isSensor: true,
         });
         const pBob = world.createBody({
           id: 11, x: -3.2, y: 7.0, z: 0,
@@ -286,7 +304,7 @@
         // 2. Motorized Hinge + coupled GearJoint
         const gAnchor1 = world.createBody({
           id: 20, type: gearbox.bodyTypes.FIXED_OBJECT,
-          x: -1.0, y: 4.5, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.2,
+          x: -1.0, y: 4.5, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.2, isSensor: true,
         });
         const gRotor1 = world.createBody({
           id: 21, x: -1.0, y: 4.5, z: 0,
@@ -304,7 +322,7 @@
 
         const gAnchor2 = world.createBody({
           id: 22, type: gearbox.bodyTypes.FIXED_OBJECT,
-          x: 1.6, y: 4.5, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.2,
+          x: 1.6, y: 4.5, z: 0, shape: gearbox.shapes.SPHERE, radius: 0.2, isSensor: true,
         });
         const gRotor2 = world.createBody({
           id: 23, x: 1.6, y: 4.5, z: 0,
@@ -321,7 +339,7 @@
         // 3. SliderJoint with limits
         const sRail = world.createBody({
           id: 30, type: gearbox.bodyTypes.FIXED_OBJECT,
-          x: 5.0, y: 6.0, z: 0, shape: gearbox.shapes.BOX, width: 0.3, height: 0.3, depth: 0.3,
+          x: 5.0, y: 6.0, z: 0, shape: gearbox.shapes.BOX, width: 0.3, height: 0.3, depth: 0.3, isSensor: true,
         });
         const sCar = world.createBody({
           id: 31, x: 5.0, y: 6.0, z: 0, vx: 3.5,
@@ -340,7 +358,7 @@
         // 4. SpringJoint
         const spAnchor = world.createBody({
           id: 40, type: gearbox.bodyTypes.FIXED_OBJECT,
-          x: 5.0, y: 3.5, z: 2.5, shape: gearbox.shapes.SPHERE, radius: 0.2,
+          x: 5.0, y: 3.5, z: 2.5, shape: gearbox.shapes.SPHERE, radius: 0.2, isSensor: true,
         });
         const spMass = world.createBody({
           id: 41, x: 5.0, y: 1.4, z: 2.5,
@@ -483,14 +501,14 @@
         });
         boat.setBuoyancy({ linearDrag: 2.8, angularDrag: 3.5 });
       } else if (name === "aero") {
-        setCamera([2, 8.0, 20], [4, 5.0, 0]);
+        setCamera([2, 8.5, 22], [3, 5.5, 0]);
         world.setAir({ density: 1.225, velocity: { x: 0, y: 0, z: 0 } });
 
         const pitch = quatFromAxisAngle(0, 0, 1, 0.05);
         const glider = world.createBody({
           id: 10,
-          x: -10, y: 7.5, z: 0,
-          vx: 11.5, vy: 0, vz: 0,
+          x: -5.5, y: 6.5, z: 0,
+          vx: 10.5, vy: 0, vz: 0,
           qx: pitch.x, qy: pitch.y, qz: pitch.z, qw: pitch.w,
           fixtures: [
             // Fuselage
@@ -584,9 +602,8 @@
 
     loadScene("stack");
 
-    let lastTime = performance.now();
+    let lastTime = window.performance.now();
     let accumulator = 0;
-    let lastStepMs = 0;
 
     function animate(now) {
       requestAnimationFrame(animate);
@@ -597,9 +614,10 @@
         accumulator += frameDt;
         let steps = 0;
         while (accumulator >= FIXED_DT && steps < 4) {
-          const t0 = performance.now();
+          const t0 = window.performance.now();
           world.step();
-          lastStepMs = performance.now() - t0;
+          const stepUs = (window.performance.now() - t0) * 1000;
+          recordStepTimeUs(stepUs);
           accumulator -= FIXED_DT;
           steps++;
         }
@@ -610,7 +628,9 @@
       controls.update();
       renderer.render(scene, camera);
 
-      statsEl.textContent = `Renderer: ${backend} | Scene: ${currentScene} | Bodies: ${world.getBodyCount()} | Step: ${lastStepMs.toFixed(2)} ms`;
+      const avgStepUs = getAverageStepUs();
+      const stepLabel = stepTimingCount > 0 ? `${avgStepUs.toFixed(1)} µs` : "— µs";
+      statsEl.textContent = `Renderer: ${backend} | Scene: ${currentScene} | Bodies: ${world.getBodyCount()} | Physics Step: ${stepLabel}`;
       if (currentScene === "krb") {
         energyEl.textContent = `Total Mechanical Energy: ${computeTotalEnergyJ().toFixed(2)} J (KRB ${krbEnabled ? "ON" : "OFF"})`;
       }

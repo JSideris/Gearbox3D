@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gearbox3D — Real-time 3D physics for the web</title>
+    <meta
+      name="description"
+      content="Play with rigid bodies in your browser. Explore Gearbox3D's WebAssembly SIMD engine, TypeScript API, and interactive physics demos."
+    />
+    <meta
+      property="og:title"
+      content="Gearbox3D — Real-time 3D physics for the web"
+    />
+    <meta
+      property="og:description"
+      content="Push a cube in zero gravity, topple a tower, and build your first WebAssembly physics world."
+    />
+    <meta
+      property="og:image"
+      content="https://jsideris.github.io/Gearbox3D/zero.webp"
+    />
+    <link rel="icon" href="mark.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="gearbox3d.js"></script>
+    <script defer src="main.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <symbol id="arrow" viewBox="0 0 24 24">
+        <path d="M3 12h17m-7-7 7 7-7 7" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" /></symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 0a12 12 0 0 0-3.8 23.4c.6.1.8-.26.8-.58v-2.25c-3.34.73-4-1.42-4-1.42-.55-1.38-1.34-1.75-1.34-1.75-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .1-.78.41-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.13-.31-.54-1.53.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.65.24 2.87.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.63-5.49 5.93.43.37.82 1.1.82 2.22v3.31c0 .32.2.69.82.58A12 12 0 0 0 12 0"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap">
+        <a class="brand" href="#top"
+          ><img src="mark.svg" width="33" alt="" />Gearbox3D</a
+        >
+        <nav>
+          <a href="#demos">Demos</a><a href="#engine">Engine</a
+          ><a href="#docs">Documentation</a>
+        </nav>
+        <a class="git" href="https://github.com/JSideris/Gearbox3D"
+          ><svg><use href="#github" /></svg>GitHub <span>↗</span></a
+        >
+      </div>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="wrap split">
+          <div class="intro">
+            <div class="label">Open-source physics engine</div>
+            <h1>Gearbox<span>3D</span></h1>
+            <p>
+              Real-time 3D rigid body physics for the web. Powered by
+              WebAssembly SIMD, with a zero-copy TypeScript API.
+            </p>
+            <div class="actions">
+              <a class="btn primary" href="#docs"
+                >Get started <svg><use href="#arrow" /></svg></a
+              ><a class="btn" href="#demos"
+                ><svg><use href="#play" /></svg>Explore demos</a
+              >
+            </div>
+            <div class="install">
+              <button
+                data-copy="#command"
+                aria-label="Copy npm install command"
+              >
+                <code id="command">npm install gearbox3d</code
+                ><svg viewBox="0 0 24 24">
+                  <rect x="8" y="8" width="13" height="13" rx="2" />
+                  <path
+                    d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"
+                  />
+                </svg>
+              </button>
+              <a href="https://www.npmjs.com/package/gearbox3d">npm ↗</a>
+            </div>
+          </div>
+          <div id="lab">
+            <div id="stage">
+              <div class="telemetry">
+                <b id="status">Loading</b><span id="stats"></span>
+              </div>
+              <canvas
+                tabindex="0"
+                aria-label="Physics playground. Drag or use arrow keys to orbit. Tap to push a body or press Enter to push the center."
+              ></canvas>
+              <div id="hint">Drag to orbit · Tap to push</div>
+            </div>
+            <div class="controls">
+              <select aria-label="Physics scene">
+                <option>Zero gravity</option>
+                <option>Box tower</option>
+                <option>Sphere drop</option>
+              </select>
+              <button id="gravity" aria-pressed="false">Gravity <i></i></button>
+              <button id="pause" title="Pause" aria-label="Pause">
+                <svg><path d="M8 5v14m8-14v14" stroke-width="3" /></svg>
+              </button>
+              <button id="reset" title="Reset scene" aria-label="Reset scene">
+                <svg><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" /></svg>
+              </button>
+              <button id="expand" title="Expand" aria-label="Expand">
+                <svg><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="demos" class="wrap section">
+        <div class="label">Interactive demos</div>
+        <h2>Physics playground</h2>
+        <div class="cards">
+          <button>
+            <img src="zero.webp" alt="" /><strong>Zero gravity ↗</strong>Push a
+            cube, then switch on gravity to bring the whole cluster down.
+          </button>
+          <button>
+            <img src="tower.webp" alt="" /><strong>Box tower ↗</strong>Knock a
+            block out of a stack and watch the contacts redistribute its weight.
+          </button>
+          <button>
+            <img src="drop.webp" alt="" /><strong>Sphere drop ↗</strong>Follow a
+            cascade of bouncing spheres as they collide and lose energy.
+          </button>
+        </div>
+      </section>
+      <section id="engine" class="wrap section">
+        <div class="label">Inside the engine</div>
+        <h2>From collision to motion</h2>
+        <div class="features">
+          <article>
+            <small>01 / CORE</small>
+            <h3>WebAssembly SIMD</h3>
+            <p>
+              A C++17 core processes four lanes at a time. TypeScript reads body
+              transforms directly from the same memory.
+            </p>
+          </article>
+          <article>
+            <small>02 / CONTACTS</small>
+            <h3>Collision response</h3>
+            <p>
+              Persistent contacts handle friction along two axes. Kinematic
+              Restitution Balancing accounts for energy added by position
+              correction.
+            </p>
+          </article>
+          <article>
+            <small>03 / JOINTS</small>
+            <h3>Mechanical systems</h3>
+            <p>
+              Connect bodies with hinges, sliders and ball sockets. Add springs
+              for suspension or link rotating shafts with gear joints.
+            </p>
+          </article>
+          <article>
+            <small>04 / FLUIDS</small>
+            <h3>Water and air</h3>
+            <p>
+              Model buoyancy at the submerged volume’s center, apply drag to
+              panels or attach lifting surfaces to a glider.
+            </p>
+          </article>
+        </div>
+      </section>
+      <section id="docs">
+        <div class="wrap section">
+          <div>
+            <div class="label">Documentation</div>
+            <h2>Your first world</h2>
+            <p id="instructions">
+              Run <code>npm install gearbox3d</code> in your web project. Use a
+              bundler that serves WASM assets, then run this example to see the
+              ball’s height after one second.
+            </p>
+            <a
+              class="btn primary"
+              id="package"
+              href="https://www.npmjs.com/package/gearbox3d"
+              >View on npm ↗</a
+            >
+            <div class="links">
+              <a
+                href="https://github.com/JSideris/Gearbox3D/blob/master/docs/overview.md"
+                >API overview ↗</a
+              >
+              <a
+                href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-pipeline.md"
+                >Simulation pipeline ↗</a
+              >
+              <a
+                href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-wasm-memory.md"
+                >WASM memory layout ↗</a
+              >
+            </div>
+          </div>
+          <div class="snippet">
+            <div>
+              <button id="npm" aria-pressed="true">npm</button
+              ><button id="standalone" aria-pressed="false">
+                Standalone HTML</button
+              ><button id="copy" data-copy="pre code">Copy</button>
+            </div>
+            <pre><code>&lt;script src="gearbox3d.js"&gt;&lt;/script&gt;
+&lt;script type="module"&gt;
+  const engine = window.gearbox3d;
+  await engine.init({ mode: "st" });
+  const world = engine.createWorld();
+  world.setGravity(0, -9.81, 0);
+  world.setTimeStep(1 / 60);
+
+  const ball = world.createBody({
+    id: 1, y: 10, radius: 0.5,
+    shape: engine.shapes.SPHERE, density: 1
+  });
+
+  for (let i = 0; i &lt; 60; i++) world.step();
+  document.body.textContent = ball.y.toFixed(2) + " m";
+  world.destroy();
+&lt;/script&gt;</code></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="#top"
+        ><img width="26" src="mark.svg" alt="" />Gearbox3D</a
+      ><a href="https://gearbox2d.com/">Gearbox2D ↗</a
+      ><a href="#top">Back to top ↑</a>
+    </footer>
+  </body>
+</html>

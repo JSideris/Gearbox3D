@@ -60,7 +60,7 @@ export interface DebugRendererOptions {
 
 interface BodyVisual {
   group: any;
-  meshes: Map<number, { mesh: any; material: any; isSensor: boolean }>;
+  meshes: Map<Fixture, { mesh: any; material: any; isSensor: boolean }>;
 }
 
 type QuatTuple = [number, number, number, number];
@@ -408,7 +408,7 @@ export class Gearbox3DDebugRenderer {
   private showWater: boolean;
   private showJoints: boolean;
   private colors: Required<NonNullable<DebugRendererOptions["colors"]>>;
-  private visuals = new Map<number, BodyVisual>();
+  private visuals = new Map<Body, BodyVisual>();
   private waterMesh: any | null = null;
   private jointLines: any | null = null;
 
@@ -577,17 +577,23 @@ export class Gearbox3DDebugRenderer {
   }
 
   private ensureBodyVisual(body: Body): BodyVisual {
-    let vis = this.visuals.get(body.internalId);
+    let vis = this.visuals.get(body);
     if (!vis) {
       const group = new this.THREE.Group();
       this.root.add(group);
       vis = { group, meshes: new Map() };
-      this.visuals.set(body.internalId, vis);
+      this.visuals.set(body, vis);
     }
 
+    const liveFixtures = new Set<Fixture>();
     for (const fixture of body.fixtures) {
-      if (vis.meshes.has(fixture.internalId)) continue;
+      liveFixtures.add(fixture);
+      if (vis.meshes.has(fixture)) continue;
       const geom = this.createFixtureGeometry(fixture);
+      const isFacetedMesh =
+        fixture.shape === SHAPES.TRIANGLE_MESH ||
+        fixture.shape === SHAPES.HEIGHTFIELD ||
+        fixture.shape === SHAPES.CONVEX_HULL;
       const matParams: Record<string, unknown> = {
         color: this.pickColor(body, fixture.isSensor),
         wireframe: this.wireframe || fixture.isSensor,
@@ -596,6 +602,9 @@ export class Gearbox3DDebugRenderer {
         roughness: 0.55,
         metalness: 0.1,
       };
+      if (isFacetedMesh) {
+        matParams.flatShading = true;
+      }
       if (
         this.THREE.DoubleSide !== undefined &&
         (fixture.shape === SHAPES.PLANE ||
@@ -621,11 +630,21 @@ export class Gearbox3DDebugRenderer {
       }
       mesh.position.set(fixture.localX, fixture.localY, fixture.localZ);
       vis.group.add(mesh);
-      vis.meshes.set(fixture.internalId, {
+      vis.meshes.set(fixture, {
         mesh,
         material: mat,
         isSensor: fixture.isSensor,
       });
+    }
+
+    // Remove visuals for any fixtures detached from this body
+    for (const [fixture, entry] of vis.meshes.entries()) {
+      if (!liveFixtures.has(fixture)) {
+        vis.group.remove(entry.mesh);
+        entry.mesh.geometry?.dispose?.();
+        entry.material?.dispose?.();
+        vis.meshes.delete(fixture);
+      }
     }
     return vis;
   }
@@ -760,11 +779,11 @@ export class Gearbox3DDebugRenderer {
    * Pass `alpha` in [0, 1] for smooth fixed-timestep render interpolation.
    */
   sync(alpha = 1.0): void {
-    const liveIds = new Set<number>();
+    const liveBodies = new Set<Body>();
     for (const key of Object.keys(this.world.bodiesByInternalId)) {
       const body = this.world.bodiesByInternalId[Number(key)];
       if (!body) continue;
-      liveIds.add(body.internalId);
+      liveBodies.add(body);
       const vis = this.ensureBodyVisual(body);
 
       if (alpha >= 0.999) {
@@ -798,15 +817,15 @@ export class Gearbox3DDebugRenderer {
       }
     }
 
-    // Remove visuals for destroyed bodies
-    for (const [id, vis] of this.visuals.entries()) {
-      if (!liveIds.has(id)) {
+    // Remove visuals for destroyed or cleared bodies
+    for (const [body, vis] of this.visuals.entries()) {
+      if (!liveBodies.has(body)) {
         this.root.remove(vis.group);
         for (const entry of vis.meshes.values()) {
           entry.mesh.geometry?.dispose?.();
           entry.material?.dispose?.();
         }
-        this.visuals.delete(id);
+        this.visuals.delete(body);
       }
     }
 
@@ -814,7 +833,7 @@ export class Gearbox3DDebugRenderer {
     this.syncJointOverlay();
   }
 
-  dispose(): void {
+  clear(): void {
     for (const vis of this.visuals.values()) {
       this.root.remove(vis.group);
       for (const entry of vis.meshes.values()) {
@@ -835,6 +854,10 @@ export class Gearbox3DDebugRenderer {
       this.jointLines.material?.dispose?.();
       this.jointLines = null;
     }
+  }
+
+  dispose(): void {
+    this.clear();
     this.scene.remove(this.root);
   }
 }
