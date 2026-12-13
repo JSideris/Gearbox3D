@@ -27,6 +27,9 @@
     "dist/standalone",
     "typescript/src",
     "README.md",
+    "LICENSE",
+    "TRADEMARKS.md",
+    "THIRD_PARTY_NOTICES.md",
     "docs"
   ],
   "keywords": [

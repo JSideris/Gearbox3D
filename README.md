@@ -2,6 +2,8 @@
 
 Web-first 3D rigid-body physics engine with a C++17 / WebAssembly SIMD core and a zero-copy TypeScript API designed as the 3D sibling to **Gearbox2D**.
 
+Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md). Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 > **Status:** Architectural foundation & vertical-slice scaffold. Dense SoA memory slots, Emscripten ST/MT WASM builds, Highway 4-wide SIMD integration, 3D BVH broadphase, ID defragmentation, and the Gearbox2D-aligned TypeScript wrapper are live and tested. Narrowphase 3D contact generation, PGS/KRB constraint math, joints, and 3D fluid dynamics are wired as stubs ready for phased implementation.
 
 ## Design Goals
@@ -62,3 +64,10 @@ console.log(box.x, box.y, box.z, box.qx, box.qy, box.qz, box.qw);
 - [3D Simulation Pipeline, KRB & Fluid Dynamics](docs/architecture-pipeline.md)
 - [Implementation Roadmap](docs/roadmap.md)
 - [Engineering & Agent Policy](AGENTS.md)
+
+## License
+
+ISC © 2026 Joshua Sideris. See [LICENSE](LICENSE).
+
+Name and logo are covered by the [trademark policy](TRADEMARKS.md). Third-party licenses for bundled dependencies are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
