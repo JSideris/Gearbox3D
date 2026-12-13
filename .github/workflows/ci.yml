@@ -1,0 +1,82 @@
+# Tests and builds for Gearbox3D. npm publishes from publish.yml.
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Native Build Dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y build-essential cmake
+
+      - name: Set up Google Test
+        run: |
+          git clone https://github.com/google/googletest.git /tmp/googletest
+          cd /tmp/googletest
+          mkdir build
+          cd build
+          cmake ..
+          make -j$(nproc)
+        env:
+          GTEST_DIR: /tmp/googletest/googletest
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Create WASM placeholders for tests
+        run: |
+          mkdir -p dist/wasm
+          touch dist/wasm/gearbox3d-module-mt.js
+          touch dist/wasm/gearbox3d-module-st.js
+
+      - name: Run Native C++ Tests
+        run: make test -B
+        env:
+          GTEST_DIR: /tmp/googletest/googletest
+          GTEST_LIB_DIR: /tmp/googletest/build/lib
+
+      - name: Run single-threaded C++ tests
+        run: make test-st -B
+        env:
+          GTEST_DIR: /tmp/googletest/googletest
+          GTEST_LIB_DIR: /tmp/googletest/build/lib
+
+      - name: Run TypeScript Tests
+        run: npm run test:ts
+
+      - name: Install Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+
+      - name: Build WASM Core
+        run: npm run build:cpp
+
+      - name: Build TypeScript Wrapper
+        run: npm run build:ts
+
+      - name: Build Standalone Bundle
+        run: npm run build:standalone
+
+      - name: Run WASM smoke tests
+        run: npm run test:wasm
