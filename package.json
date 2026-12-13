@@ -19,7 +19,12 @@
     "test:wasm": "node scripts/wasm-smoke-test.mjs",
     "test": "npm run test:cpp && npm run test:ts && npm run test:wasm",
     "bench:cpp": "make benchmark -B",
-    "bench": "npm run bench:cpp"
+    "bench": "npm run bench:cpp",
+    "prepublishOnly": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JSideris/Gearbox3D.git"
   },
   "files": [
     "dist/js",
@@ -46,6 +51,9 @@
   ],
   "author": "Joshua Sideris",
   "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/JSideris/Gearbox3D/issues"
+  },
   "devDependencies": {
     "@types/jest": "^29.5.0",
     "@types/node": "^22.0.0",
