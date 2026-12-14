@@ -2,6 +2,8 @@
 
 Web-first 3D rigid-body physics engine with a C++17 / WebAssembly SIMD core and a zero-copy TypeScript API designed as the 3D sibling to **Gearbox2D**.
 
+Part of [Gearbox Physics](https://gearboxphysics.com/), alongside [Gearbox2D](https://gearboxphysics.com/2d/).
+
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md). Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 > **Status:** Engine Phases 0–4 and the interactive website are implemented and verified across native C++ GTest (MT & ST), Jest TypeScript unit suites, real-WASM smoke tests, cross-engine benchmarks, and headless/Playwright site checks. Analytical + GJK/EPA + face-clipping narrowphase, 4-point persistent manifolds, 2-axis Coulomb friction, interleaved PGS solving, 3D Kinematic Restitution Balancing (KRB) with `world.setHasKrb()` ablation, DFS islands & sleep/wake propagation, 4-wide Highway SIMD with scalar diagnostic parity, Emscripten ST/MT WASM builds, `ShapePool` (`ConvexHull`, `TriangleMesh`, `Heightfield`), all 6 joint types (`Hinge`, `BallSocket`, `Distance`, `Spring`, `Slider`, `Gear`), 3D buoyancy & aerodynamics, `ForceField`s, zero-copy BVH & batched spatial queries, opt-in read-only diagnostics, and `Gearbox3DDebugRenderer` are live and tested.
@@ -60,7 +62,7 @@ world.destroy();
 
 ## Documentation
 
-Browse the searchable documentation portal, generated API reference, interactive parameter playground, and live showcases at the [Gearbox3D Project Website](https://jsideris.github.io/Gearbox3D/), or read the versioned Markdown guides directly:
+Browse the searchable documentation portal, generated API reference, interactive parameter playground, and live showcases at the [Gearbox3D Project Website](https://gearboxphysics.com/3d/), or read the versioned Markdown guides directly:
 
 - **Getting Started:** [Overview & Gearbox2D Parity](docs/overview.md) · [Installation & Bundlers](docs/guides/installation.md) · [Your First World](docs/guides/first-world.md) · [Fixed-Step Loops](docs/guides/fixed-step-loops.md)
 - **Conventions & Core:** [Units & Scale](docs/guides/units.md) · [Quaternions & Transforms](docs/guides/quaternions.md) · [Lifecycle & Slot Management](docs/guides/lifecycle.md) · [Bodies](docs/guides/bodies.md) · [Fixtures & Compound Bodies](docs/guides/fixtures.md) · [Shapes & ShapePool](docs/guides/shapes.md)
