@@ -9,6 +9,7 @@ const {
   assertCssBundleIntegrity,
   assertPhase4BuildIsolation,
   assertPhase5BuildArtifacts,
+  assertPhase6BuildArtifacts,
 } = require("./smoke/harness.cjs");
 const { runRouteSmokeChecks } = require("./smoke/routes.cjs");
 const {
@@ -18,6 +19,7 @@ const {
 const { runReproDiagnosticsChecks } = require("./smoke/repro-diagnostics.cjs");
 const { runBenchmarksChecks } = require("./smoke/benchmarks.cjs");
 const { runCompareAndSweepChecks } = require("./smoke/compare-and-sweeps.cjs");
+const { runDocsAndFlagshipsChecks } = require("./smoke/docs-and-flagships.cjs");
 
 const siteDir = __dirname;
 const repoRoot = path.resolve(siteDir, "..");
@@ -38,6 +40,7 @@ async function runSmoke() {
     assertCssBundleIntegrity(paths.distSiteDir);
     assertPhase4BuildIsolation(paths.distSiteDir);
     assertPhase5BuildArtifacts(paths.distSiteDir);
+    assertPhase6BuildArtifacts(paths.distSiteDir);
 
     if (process.env.SMOKE_AUTO_SERVE === "1") {
       embeddedServer = await startEmbeddedServer(paths.distSiteDir, 0);
@@ -78,9 +81,14 @@ async function runSmoke() {
       basePath: BASE_PATH,
       paths,
     });
+    await runDocsAndFlagshipsChecks({
+      browser,
+      origin,
+      basePath: BASE_PATH,
+    });
 
     console.log(
-      "All multi-route desktop/mobile Playwright smoke, parity, Phase 2, Phase 3, Phase 4 & Phase 5 E2E tests PASSED!",
+      "All multi-route desktop/mobile Playwright smoke, parity, Phase 2, Phase 3, Phase 4, Phase 5 & Phase 6 E2E tests PASSED!",
     );
   } finally {
     if (browser) await browser.close();

@@ -136,7 +136,7 @@ export const interactiveSandboxScenario: ScenarioDefinition = {
     waterPlane: true,
   },
   sourceFiles: ["site/src/scenarios/interactive-sandbox.ts"],
-  docLinks: [{ label: "Quickstart & API", href: "docs/" }],
+  docLinks: [{ label: "Quickstart & API", href: "docs/?doc=first-world" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 
   setup(ctx: ScenarioContext): void {

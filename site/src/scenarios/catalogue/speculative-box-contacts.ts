@@ -101,7 +101,7 @@ export const speculativeBoxContactsScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/speculative-box-contacts.ts"],
-  docLinks: [{ label: "Speculative Contacts & SAT", href: "docs/" }],
+  docLinks: [{ label: "Speculative Contacts & SAT", href: "docs/?doc=collisions" }],
   relatedTests: [
     "cpp/tests/phase_a_narrowphase_tests.cpp::SpeculativeBoxBoxPrefersFaceAxisOverEdgeAxis",
   ],

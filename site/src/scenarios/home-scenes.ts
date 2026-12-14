@@ -158,7 +158,7 @@ export const zeroGravityScenario: ScenarioDefinition = {
     orthoHeight: 7.6,
   },
   sourceFiles: ["site/src/scenarios/home-scenes.ts"],
-  docLinks: [{ label: "Quickstart", href: "docs/" }],
+  docLinks: [{ label: "Quickstart", href: "docs/?doc=first-world" }],
   relatedTests: ["site/smoke.cjs"],
 
   setup(ctx: ScenarioContext): void {
@@ -270,7 +270,7 @@ export const boxTowerScenario: ScenarioDefinition = {
     orthoHeight: 9.1,
   },
   sourceFiles: ["site/src/scenarios/home-scenes.ts"],
-  docLinks: [{ label: "Quickstart", href: "docs/" }],
+  docLinks: [{ label: "Quickstart", href: "docs/?doc=first-world" }],
   relatedTests: ["site/smoke.cjs"],
 
   setup(ctx: ScenarioContext): void {
@@ -368,7 +368,7 @@ export const sphereDropScenario: ScenarioDefinition = {
     orthoHeight: 9.1,
   },
   sourceFiles: ["site/src/scenarios/home-scenes.ts"],
-  docLinks: [{ label: "Quickstart", href: "docs/" }],
+  docLinks: [{ label: "Quickstart", href: "docs/?doc=first-world" }],
   relatedTests: ["site/smoke.cjs"],
 
   setup(ctx: ScenarioContext): void {

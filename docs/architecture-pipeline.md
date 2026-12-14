@@ -1,3 +1,30 @@
+---
+id: architecture-pipeline
+title: 3D Simulation Pipeline, KRB & Fluid Dynamics
+section: Architecture & Integration
+order: 19
+summary: Single-pass Sequential Impulse / PGS step loop, interleaved constraint ordering, 3D Kinematic Restitution Balancing derivation, islands, and fluid hooks.
+tags: [pipeline, pgs, krb, solver, islands, fluids, architecture]
+examples:
+  - id: seven-box-stack
+    label: Seven-Box Stack
+  - id: spinning-oblique-bounce
+    label: Spinning Oblique Bounce (KRB)
+  - id: loaded-spring
+    label: Loaded Spring (Interleaved PGS)
+benchmarks:
+  - id: spinning-box-impact
+    label: Spinning Box Impact (KRB)
+  - id: heavy-on-light-stack
+    label: Heavy-on-Light Stack
+api:
+  - World.step
+  - World.setHasKrb
+  - World.setVelocityIterations
+  - World.setPositionIterations
+  - World.setVelocitySubSteps
+---
+
 # 3D Simulation Pipeline, KRB & Fluid Dynamics
 
 Gearbox3D executes a single-pass Sequential Impulse / Projected Gauss-Seidel (PGS) step per `world.step()`, mirroring Gearbox2D's pipeline while adapting each stage for 3D rigid bodies.
@@ -37,3 +64,69 @@ and the recorded force-velocity change `FORCE_VX..FORCE_VZ` from integration. Bo
 Gearbox3D reserves first-class hooks in the step loop and TS API for both water and air:
 - **Buoyancy (`buoyancy.h`):** Arbitrary 3D water plane (`surfacePoint`, `normal`, `density`, `velocity`). Computes submerged volume and center of buoyancy (analytical sphere cap, plane-clipped boxes & convex hulls via tetrahedral volume integration) to apply Archimedes lift, righting torque, and hydrodynamic drag.
 - **Aerodynamics (`aerodynamics.h`):** Uniform atmosphere or 3D trilinear wind/density grid (`AirGrid3D`). Supports automatic drag, oriented 3D drag panels (`DragSurface3D`), and 3D lifting surfaces (`LiftingSurface3D`) with angle-of-attack polars (`Cl`, `Cd`).
+
+## Defaults & Units
+
+- `dt = 1 / 60` s, `gravity = (0, -9.81, 0)` m/s²
+- `velocityIterations = 8`, `positionIterations = 3`, `velocitySubSteps = 1`
+- `hasKrb = true`, `speculativeMargin = 0.02` m
+
+## View Lifetimes & Lifecycle
+
+`world.step()` clears per-step event buffers at frame start and updates `PREV_X..PREV_QW` before substeps run. Read `world.onCollisionStart` / `onCollisionEnd` callbacks during `step()` and read final poses from `Body` getters or `world.bodyFloats` immediately afterward.
+
+## Common Mistakes
+
+- **Disabling KRB in production scenes:** `world.setHasKrb(false)` exists for A/B ablation studies; disabling KRB lets position correction inject energy into high-restitution bounces.
+- **Cranking `velocityIterations` instead of `velocitySubSteps` for fast impacts:** Substeps improve temporal integration and speculative contact stability far more than excessive single-step velocity iterations.
+
+## Performance Implications
+
+Interleaved PGS keeps contacts, bilateral joints, and soft springs converged within fixed iteration counts (typically `8` velocity / `3` position iterations). Graph-colored 4-wide SIMD contact batches accelerate large piles, while DFS island sleeping skips settled stacks automatically.
+
+## Verified KRB Ablation Snippet
+
+```ts exec
+import gearbox, { BODY_TYPES, SHAPES } from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.setGravity(0, -9.81, 0);
+world.setTimeStep(1 / 60);
+world.setHasKrb(true);
+
+world.createBody({
+  id: 1,
+  type: BODY_TYPES.FIXED_OBJECT,
+  shape: SHAPES.PLANE,
+  nx: 0,
+  ny: 1,
+  nz: 0,
+  restitution: 1.0,
+});
+
+const ball = world.createBody({
+  id: 2,
+  type: BODY_TYPES.DYNAMIC_OBJECT,
+  y: 3.0,
+  shape: SHAPES.SPHERE,
+  radius: 0.4,
+  density: 1.0,
+  restitution: 1.0,
+  linearDamping: 0,
+  angularDamping: 0,
+  canSleep: false,
+});
+
+const initialE = ball.mass * 9.81 * ball.y;
+let maxY = 0;
+for (let i = 0; i < 120; i++) {
+  world.step();
+  if (i > 40 && ball.y > maxY) maxY = ball.y;
+}
+const peakE = ball.mass * 9.81 * maxY;
+if (peakE > initialE * 1.03) {
+  throw new Error(`KRB energy exceeded bound: ${peakE} > ${initialE}`);
+}
+world.destroy();
+```

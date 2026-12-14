@@ -11,6 +11,8 @@ import { inertiaAwareHydroDragScenario } from "./catalogue/inertia-aware-hydro-d
 import { multiIslandSleepStressScenario } from "./catalogue/multi-island-sleep-stress.js";
 import { speculativeBoxContactsScenario } from "./catalogue/speculative-box-contacts.js";
 import { disappearingFloorScenario } from "./disappearing-floor.js";
+import { cargoHarbourScenario } from "./flagship/cargo-harbour.js";
+import { marbleMachineScenario } from "./flagship/marble-machine.js";
 import { floatingHullScenario } from "./floating-hull.js";
 import { gliderScenario } from "./glider.js";
 import {
@@ -79,6 +81,9 @@ const REGISTERED_SCENARIOS: ScenarioDefinition[] = [
   inertiaAwareHydroDragScenario,
   airGridWindShearScenario,
   multiIslandSleepStressScenario,
+  // 2 Flagship showcases (34 total)
+  marbleMachineScenario,
+  cargoHarbourScenario,
 ];
 
 export const SCENARIO_REGISTRY: ReadonlyMap<string, ScenarioDefinition> =

@@ -4,7 +4,7 @@ Web-first 3D rigid-body physics engine with a C++17 / WebAssembly SIMD core and 
 
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md). Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-> **Status:** Architectural foundation & vertical-slice scaffold. Dense SoA memory slots, Emscripten ST/MT WASM builds, Highway 4-wide SIMD integration, 3D BVH broadphase, ID defragmentation, and the Gearbox2D-aligned TypeScript wrapper are live and tested. Narrowphase 3D contact generation, PGS/KRB constraint math, joints, and 3D fluid dynamics are wired as stubs ready for phased implementation.
+> **Status:** Engine Phases 0–4 and the interactive website are implemented and verified across native C++ GTest (MT & ST), Jest TypeScript unit suites, real-WASM smoke tests, cross-engine benchmarks, and headless/Playwright site checks. Analytical + GJK/EPA + face-clipping narrowphase, 4-point persistent manifolds, 2-axis Coulomb friction, interleaved PGS solving, 3D Kinematic Restitution Balancing (KRB) with `world.setHasKrb()` ablation, DFS islands & sleep/wake propagation, 4-wide Highway SIMD with scalar diagnostic parity, Emscripten ST/MT WASM builds, `ShapePool` (`ConvexHull`, `TriangleMesh`, `Heightfield`), all 6 joint types (`Hinge`, `BallSocket`, `Distance`, `Spring`, `Slider`, `Gear`), 3D buoyancy & aerodynamics, `ForceField`s, zero-copy BVH & batched spatial queries, opt-in read-only diagnostics, and `Gearbox3DDebugRenderer` are live and tested.
 
 ## Design Goals
 
@@ -55,19 +55,21 @@ world.step();
 
 // Zero-copy reads straight from the WASM SoA heap:
 console.log(box.x, box.y, box.z, box.qx, box.qy, box.qz, box.qw);
+world.destroy();
 ```
 
 ## Documentation
 
-- [Overview & Gearbox2D Parity](docs/overview.md)
-- [WASM Memory, SoA Slots & ShapePool](docs/architecture-wasm-memory.md)
-- [3D Simulation Pipeline, KRB & Fluid Dynamics](docs/architecture-pipeline.md)
-- [Implementation Roadmap](docs/roadmap.md)
-- [Engineering & Agent Policy](AGENTS.md)
+Browse the searchable documentation portal, generated API reference, interactive parameter playground, and live showcases at the [Gearbox3D Project Website](https://jsideris.github.io/Gearbox3D/), or read the versioned Markdown guides directly:
+
+- **Getting Started:** [Overview & Gearbox2D Parity](docs/overview.md) · [Installation & Bundlers](docs/guides/installation.md) · [Your First World](docs/guides/first-world.md) · [Fixed-Step Loops](docs/guides/fixed-step-loops.md)
+- **Conventions & Core:** [Units & Scale](docs/guides/units.md) · [Quaternions & Transforms](docs/guides/quaternions.md) · [Lifecycle & Slot Management](docs/guides/lifecycle.md) · [Bodies](docs/guides/bodies.md) · [Fixtures & Compound Bodies](docs/guides/fixtures.md) · [Shapes & ShapePool](docs/guides/shapes.md)
+- **Contacts, Constraints & Forces:** [Collisions & 3D KRB](docs/guides/collisions.md) · [Events & Sensors](docs/guides/events.md) · [Joints & Constraints](docs/guides/joints.md) · [Forces, Impulses & ForceFields](docs/guides/forces.md) · [3D Buoyancy & Aerodynamics](docs/guides/fluids.md) · [Spatial Queries & Raycasts](docs/guides/queries.md)
+- **Architecture & Integration:** [Rendering & Debug Renderer](docs/guides/rendering.md) · [WASM Memory & SoA Slots](docs/architecture-wasm-memory.md) · [3D Simulation Pipeline](docs/architecture-pipeline.md) · [Threading (ST vs MT)](docs/guides/threading.md) · [Performance & SIMD](docs/guides/performance.md)
+- **Diagnostics & Status:** [Troubleshooting & Diagnostics](docs/guides/troubleshooting.md) · [Current Limitations](docs/guides/limitations.md) · [Migrating from Gearbox2D](docs/guides/migration-gearbox2d.md) · [Implementation Roadmap](docs/roadmap.md) · [Engineering & Agent Policy](AGENTS.md)
 
 ## License
 
 ISC © 2026 Joshua Sideris. See [LICENSE](LICENSE).
 
 Name and logo are covered by the [trademark policy](TRADEMARKS.md). Third-party licenses for bundled dependencies are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-

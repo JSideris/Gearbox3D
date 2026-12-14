@@ -89,7 +89,7 @@ export const heightfieldBowlCascadeScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/heightfield-bowl-cascade.ts"],
-  docLinks: [{ label: "Heightfield & Terrain Shapes", href: "docs/" }],
+  docLinks: [{ label: "Heightfield & Terrain Shapes", href: "docs/?doc=shapes" }],
   relatedTests: [
     "cpp/tests/phase_a_narrowphase_tests.cpp::SmoothSlidingAcrossMultiTriangleFlatFloorAndHeightfield",
   ],

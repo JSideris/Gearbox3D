@@ -268,8 +268,11 @@ function createMockThree() {
 
 function testCatalogue32Integrity() {
   const all = listScenarios();
-  assert.equal(SCENARIO_REGISTRY.size, 32, `Expected 32 registered scenarios, got ${SCENARIO_REGISTRY.size}`);
-  assert.equal(all.length, 32);
+  assert.ok(
+    SCENARIO_REGISTRY.size >= 34,
+    `Expected >= 34 registered scenarios, got ${SCENARIO_REGISTRY.size}`,
+  );
+  assert.equal(all.length, SCENARIO_REGISTRY.size);
 
   const requiredCategories = new Set([
     "intro",

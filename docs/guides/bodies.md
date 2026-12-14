@@ -1,0 +1,101 @@
+---
+id: bodies
+title: Rigid Bodies
+section: Conventions & Core
+order: 8
+summary: Dynamic, fixed, and kinematic body types, mass and inertia properties, sleeping and waking, linear/angular damping, and queued forces/impulses.
+tags: [bodies, dynamic, fixed, kinematic, mass, inertia, sleep, damping]
+examples:
+  - id: disappearing-floor
+    label: Disappearing Floor (Wake Propagation)
+  - id: multi-island-sleep-stress
+    label: Multi-Island Sleep Stress
+benchmarks:
+  - id: separated-free-fall
+    label: Separated Free-Fall
+  - id: box-pyramid
+    label: Box Pyramid
+api:
+  - Body
+  - World.createBody
+  - BODY_TYPES
+  - Body.wakeUp
+  - Body.isSleeping
+  - Body.canSleep
+  - Body.mass
+---
+
+# Rigid Bodies
+
+Every simulated entity in Gearbox3D is a `Body` owning one or more `Fixture`s. Bodies come in three types defined in `BODY_TYPES`:
+
+- **`BODY_TYPES.FIXED_OBJECT` (`0`):** Infinite mass, zero velocity, static walls/floors/terrain. Never moves under solver impulses.
+- **`BODY_TYPES.DYNAMIC_OBJECT` (`1`):** Full 6-DOF rigid body responding to gravity, contacts, joints, forces, torques, impulses, buoyancy, and aerodynamics.
+- **`BODY_TYPES.KINEMATIC_OBJECT` (`2`):** Infinite mass to the solver, but moves at its user-assigned `(vx, vy, vz)` and `(wx, wy, wz)` velocities to drive moving platforms, doors, or elevators.
+
+## Creating and Controlling Bodies
+
+```ts exec
+import gearbox, { BODY_TYPES, SHAPES } from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.setGravity(0, -9.81, 0);
+
+const kinematicPlatform = world.createBody({
+  id: 1,
+  type: BODY_TYPES.KINEMATIC_OBJECT,
+  x: 0,
+  y: 1,
+  z: 0,
+  vx: 1.5,
+  shape: SHAPES.BOX,
+  width: 3,
+  height: 0.4,
+  depth: 3,
+});
+
+const dynamicBall = world.createBody({
+  id: 2,
+  type: BODY_TYPES.DYNAMIC_OBJECT,
+  x: 0,
+  y: 3,
+  z: 0,
+  shape: SHAPES.SPHERE,
+  radius: 0.5,
+  density: 2.0,
+  linearDamping: 0.05,
+  angularDamping: 0.05,
+  canSleep: true,
+});
+
+dynamicBall.applyImpulse(3.0, 0, 0);
+for (let i = 0; i < 30; i++) world.step();
+
+if (!(kinematicPlatform.x > 0.5 && dynamicBall.x > 0.5)) {
+  throw new Error("Expected kinematic platform and dynamic ball to advance");
+}
+world.destroy();
+```
+
+## Defaults & Units
+
+- `type`: `BODY_TYPES.DYNAMIC_OBJECT` (`1`)
+- `x, y, z`: `0, 0, 0` m; `qx, qy, qz, qw`: `0, 0, 0, 1`
+- `gscale` (`body.gScale`): `1.0` (per-body gravity multiplier; set `0` for zero-G objects)
+- `linearDamping`: `0.0` (1/s), `angularDamping`: `0.0` (1/s)
+- `canSleep`: `true`, `isSleeping`: `false`, `sleepTimeRequired`: `0.5` s
+
+## View Lifetimes & Lifecycle
+
+All numeric getters (`x`, `y`, `z`, `qx..qw`, `vx..vz`, `wx..wz`, `mass`, `flags`) read live SoA columns via `RowView`. Setting velocity, position, or queuing forces/impulses (`applyForce`, `applyTorque`, `applyImpulse`, `applyAngularImpulse`) automatically wakes a sleeping dynamic body on the next step.
+
+## Common Mistakes
+
+- **Using high global `linearDamping` instead of physical fluid drag:** Keep `linearDamping` near `0` when using 3D buoyancy or aerodynamics so physical drag isn't double-counted.
+- **Assigning non-zero velocity to a `FIXED_OBJECT`:** Static bodies are not integrated; use `BODY_TYPES.KINEMATIC_OBJECT` for scripted moving obstacles.
+- **Assigning `body.mass = m` directly without scaling inertia:** Prefer setting fixture `density` and calling `body.recomputeMassProperties()` so the 3×3 principal inertia tensor matches mass and geometry automatically.
+
+## Performance Implications
+
+Allowing resting dynamic bodies to sleep (`canSleep: true`) lets DFS island sleeping skip integration and contact solving for idle stacks, yielding dramatic speedups in dense scenes.

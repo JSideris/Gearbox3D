@@ -101,7 +101,7 @@ export const tiltedCylinderSubmersionScenario: ScenarioDefinition = {
     waterPlane: true,
   },
   sourceFiles: ["site/src/scenarios/regression/tilted-cylinder-submersion.ts"],
-  docLinks: [{ label: "3D Buoyancy & Submersion", href: "docs/" }],
+  docLinks: [{ label: "3D Buoyancy & Submersion", href: "docs/?doc=fluids" }],
   relatedTests: [
     "cpp/tests/phase_d_fluids_fidelity_tests.cpp::CylinderExactHorizontalVerticalAndTiltedSubmersion",
     "cpp/tests/phase_d_fluids_fidelity_tests.cpp::CapsuleExactHorizontalVerticalTiltedAndSphereLimit",

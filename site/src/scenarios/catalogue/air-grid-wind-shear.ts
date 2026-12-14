@@ -90,7 +90,7 @@ export const airGridWindShearScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/air-grid-wind-shear.ts"],
-  docLinks: [{ label: "3D Atmosphere & Drag Surfaces", href: "docs/" }],
+  docLinks: [{ label: "3D Atmosphere & Drag Surfaces", href: "docs/?doc=fluids" }],
   relatedTests: [
     "cpp/tests/phase_d_fluids_fidelity_tests.cpp::AerodynamicsDragShearGliderPitchStabilityAndAirGrid3D",
   ],

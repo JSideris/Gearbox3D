@@ -75,7 +75,7 @@ export const swapAndPopIdentityScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/regression/swap-and-pop-identity.ts"],
-  docLinks: [{ label: "SoA Slot Lifecycle & Swap-and-Pop", href: "docs/" }],
+  docLinks: [{ label: "SoA Slot Lifecycle & Swap-and-Pop", href: "docs/?doc=lifecycle" }],
   relatedTests: [
     "cpp/tests/slot_lifecycle_tests.cpp::SwapAndPopPreservesDenseSoAData",
     "cpp/tests/slot_lifecycle_tests.cpp::InternalIdDefragmentation",

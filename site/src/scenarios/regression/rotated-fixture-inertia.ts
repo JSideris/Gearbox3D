@@ -90,7 +90,7 @@ export const rotatedFixtureInertiaScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/regression/rotated-fixture-inertia.ts"],
-  docLinks: [{ label: "Mass Properties & Inertia Tensor", href: "docs/" }],
+  docLinks: [{ label: "Mass Properties & Inertia Tensor", href: "docs/?doc=fixtures" }],
   relatedTests: [
     "cpp/tests/phase_b_solver_krb_inertia_tests.cpp::RotatedFixtureInertiaMatchesPrincipalAxes",
     "cpp/tests/phase_b_solver_krb_inertia_tests.cpp::ConvexHullExactTetrahedralMassAndInertia",

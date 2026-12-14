@@ -101,7 +101,7 @@ export const offCenterHullNormalsScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/regression/off-center-hull-normals.ts"],
-  docLinks: [{ label: "GJK/EPA Narrowphase", href: "docs/" }],
+  docLinks: [{ label: "GJK/EPA Narrowphase", href: "docs/?doc=shapes" }],
   relatedTests: [
     "cpp/tests/phase_a_narrowphase_tests.cpp::EpaNormalOrientationOffCenterConvexHullDoesNotInvert",
   ],

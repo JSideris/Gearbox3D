@@ -118,7 +118,7 @@ export const concaveCornerTrapScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/regression/concave-corner-trap.ts"],
-  docLinks: [{ label: "Narrowphase & Concave Meshes", href: "docs/" }],
+  docLinks: [{ label: "Narrowphase & Concave Meshes", href: "docs/?doc=collisions" }],
   relatedTests: [
     "cpp/tests/phase_a_narrowphase_tests.cpp::MultiManifoldConcaveCornerFloorAndWall",
   ],

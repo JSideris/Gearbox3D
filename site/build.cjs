@@ -2,6 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { build, version: esbuildVersion } = require("esbuild");
+const { generateDocsArtifacts } = require("./scripts/generate-docs.cjs");
 
 const siteDir = __dirname;
 const repoRoot = path.resolve(siteDir, "..");
@@ -448,6 +449,16 @@ async function runBuilds() {
       buildMetadataPlugin,
       nodeThirdPartyResolvePlugin,
     ],
+  });
+
+  // Generate compiled Markdown guides, TypeScript API reference, search index & llms.txt
+  // Runs after dist/site-node/headless.mjs so SCENARIO_REGISTRY & BENCHMARK_WORKLOADS
+  // are imported directly as the single source of truth.
+  await generateDocsArtifacts({
+    repoRoot,
+    outDir,
+    nodeOutDir,
+    metadata,
   });
 }
 

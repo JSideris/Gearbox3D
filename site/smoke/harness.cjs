@@ -24,6 +24,7 @@ const MIME_TYPES = {
   ".json": "application/json; charset=utf-8",
   ".map": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
 };
 
 function startEmbeddedServer(distSiteDir, port = 0) {
@@ -204,6 +205,40 @@ function assertPhase5BuildArtifacts(distSiteDir) {
   );
 }
 
+function assertPhase6BuildArtifacts(distSiteDir) {
+  for (const rel of [
+    "docs/index.html",
+    "docs/manifest.json",
+    "docs/guides.json",
+    "docs/api.json",
+    "docs/search-index.json",
+    "docs/llms.txt",
+    "docs/llms-full.txt",
+    "assets/docs.js",
+  ]) {
+    const abs = path.join(distSiteDir, rel);
+    assert.ok(fs.existsSync(abs), `Expected Phase 6 build artifact dist/site/${rel}`);
+    assert.ok(
+      fs.statSync(abs).size > 0,
+      `Expected non-empty Phase 6 build artifact dist/site/${rel}`,
+    );
+  }
+
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(distSiteDir, "docs/manifest.json"), "utf8"),
+  );
+  assert.equal(manifest.guides.length, 25, "Expected 25 guides in docs/manifest.json");
+  assert.ok(manifest.scenarioCount >= 34, "Expected >= 34 scenarios in docs/manifest.json");
+  assert.ok(manifest.apiSymbolCount >= 100, "Expected generated API symbols in docs/manifest.json");
+
+  const docsHtml = fs.readFileSync(path.join(distSiteDir, "docs/index.html"), "utf8");
+  assert.equal(
+    /(?:src|href)=["']\//.test(docsHtml),
+    false,
+    "docs/index.html must not contain root-relative URLs",
+  );
+}
+
 module.exports = {
   BASE_ORIGIN,
   BASE_PATH,
@@ -214,4 +249,5 @@ module.exports = {
   assertCssBundleIntegrity,
   assertPhase4BuildIsolation,
   assertPhase5BuildArtifacts,
+  assertPhase6BuildArtifacts,
 };

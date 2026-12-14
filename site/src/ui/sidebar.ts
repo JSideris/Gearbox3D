@@ -5,6 +5,7 @@ import type {
 
 const CATEGORY_ORDER: Array<{ id: "all" | ScenarioCategory; label: string }> = [
   { id: "all", label: "All" },
+  { id: "flagship", label: "Flagship" },
   { id: "intro", label: "Intro" },
   { id: "collision", label: "Collision" },
   { id: "contact", label: "Contact" },

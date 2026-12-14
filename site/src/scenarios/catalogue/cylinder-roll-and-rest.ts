@@ -101,7 +101,7 @@ export const cylinderRollAndRestScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/cylinder-roll-and-rest.ts"],
-  docLinks: [{ label: "Analytical Primitives & Narrowphase", href: "docs/" }],
+  docLinks: [{ label: "Analytical Primitives & Narrowphase", href: "docs/?doc=shapes" }],
   relatedTests: [
     "cpp/tests/phase_a_narrowphase_tests.cpp::ExactAnalyticalCylinderPlaneRollAndUprightRest",
   ],

@@ -98,7 +98,7 @@ export const heavyOnLightStackScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/heavy-on-light-stack.ts"],
-  docLinks: [{ label: "Contact Solver & KRB", href: "docs/" }],
+  docLinks: [{ label: "Contact Solver & KRB", href: "docs/?doc=collisions" }],
   relatedTests: [
     "cpp/tests/phase2_krb_islands_simd_tests.cpp::KrbBounceEnergyConservationAndLoadedStack",
   ],

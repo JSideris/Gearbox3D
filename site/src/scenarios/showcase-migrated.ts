@@ -118,7 +118,7 @@ export const jointsShowcaseScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/showcase-migrated.ts"],
-  docLinks: [{ label: "Joints & Constraints", href: "docs/" }],
+  docLinks: [{ label: "Joints & Constraints", href: "docs/?doc=joints" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 
   setup(ctx: ScenarioContext): void {
@@ -525,7 +525,7 @@ export const terrainAndShapesScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/showcase-migrated.ts"],
-  docLinks: [{ label: "Pooled 3D Shapes & ShapePool", href: "docs/" }],
+  docLinks: [{ label: "Pooled 3D Shapes & ShapePool", href: "docs/?doc=shapes" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 
   setup(ctx: ScenarioContext): void {

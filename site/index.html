@@ -139,6 +139,60 @@
           </button>
         </div>
       </section>
+      <section id="flagships" class="wrap section">
+        <div class="label">Flagship showcases</div>
+        <h2>Complete physics demonstrations</h2>
+        <div class="flagship-grid">
+          <article class="flagship-card">
+            <div class="flagship-meta">
+              <span class="flagship-badge">Machinery &amp; Joints</span>
+              <span class="flagship-tag">marble-machine</span>
+            </div>
+            <h3>Recirculating Marble Machine</h3>
+            <p>
+              A motorized scoop lift wheel coupled via an unwrapped multi-turn
+              <code>GearJoint</code> feeds dynamic marbles through a
+              spring-returned hinged metering gate, slider-guided spring
+              cushion, and lower return track—100% genuine rigid-body physics.
+            </p>
+            <div class="flagship-actions">
+              <a
+                class="btn primary"
+                data-flagship-launch="marble-machine"
+                href="examples/?scene=marble-machine&amp;preset=reference&amp;seed=1"
+                >Launch in Examples →</a
+              >
+              <a class="flagship-doc-link" href="docs/?doc=joints"
+                >Joints guide →</a
+              >
+            </div>
+          </article>
+          <article class="flagship-card">
+            <div class="flagship-meta">
+              <span class="flagship-badge">3D Buoyancy &amp; Cargo</span>
+              <span class="flagship-tag">cargo-harbour</span>
+            </div>
+            <h3>Movable-Cargo Harbour</h3>
+            <p>
+              A COM-centered ballasted cargo barge moored alongside a concrete
+              quay with calibrated draft gauges. Shift deck containers, tune
+              keel counter-ballast, or trigger a scheduled crane drop to inspect
+              real-time draft, freeboard, and metacentric righting torque.
+            </p>
+            <div class="flagship-actions">
+              <a
+                class="btn primary"
+                data-flagship-launch="cargo-harbour"
+                href="examples/?scene=cargo-harbour&amp;preset=reference&amp;seed=1"
+                >Launch in Examples →</a
+              >
+              <a class="flagship-doc-link" href="docs/?doc=fluids"
+                >Buoyancy guide →</a
+              >
+            </div>
+          </article>
+        </div>
+      </section>
       <section id="engine" class="wrap section">
         <div class="label">Inside the engine</div>
         <h2>From collision to motion</h2>
@@ -195,18 +249,14 @@
               >View on npm ↗</a
             >
             <div class="links">
-              <a
-                href="https://github.com/JSideris/Gearbox3D/blob/master/docs/overview.md"
-                >API overview ↗</a
+              <a href="docs/?doc=overview">API overview →</a>
+              <a href="docs/?doc=architecture-pipeline"
+                >Simulation pipeline →</a
               >
-              <a
-                href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-pipeline.md"
-                >Simulation pipeline ↗</a
+              <a href="docs/?doc=architecture-wasm-memory"
+                >WASM memory layout →</a
               >
-              <a
-                href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-wasm-memory.md"
-                >WASM memory layout ↗</a
-              >
+              <a href="docs/?api=World">Generated World API →</a>
             </div>
           </div>
           <div class="snippet">

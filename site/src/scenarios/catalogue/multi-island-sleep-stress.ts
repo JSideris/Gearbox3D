@@ -90,7 +90,7 @@ export const multiIslandSleepStressScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/multi-island-sleep-stress.ts"],
-  docLinks: [{ label: "DFS Islands & Parallel PGS", href: "docs/" }],
+  docLinks: [{ label: "DFS Islands & Parallel PGS", href: "docs/?doc=performance" }],
   relatedTests: [
     "cpp/tests/phase_c_joints_and_simd_perf_tests.cpp::MultiIslandMtStressAndStability",
   ],

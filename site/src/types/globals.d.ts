@@ -168,6 +168,40 @@ export interface GearboxCompareTestHook {
   dispose(): Promise<void>;
 }
 
+export interface GearboxDocsTestHook {
+  getState(): {
+    ready: boolean;
+    version: string;
+    view: "guide" | "api" | "playground";
+    activeId: string;
+    guideCount: number;
+    apiSymbolCount: number;
+    playgroundPresetId: string | null;
+    playgroundStep: number;
+  };
+  search(
+    query: string,
+    scope?: "all" | "guide" | "api" | "example",
+  ): Array<{
+    id: string;
+    kind: "guide" | "api" | "example";
+    title: string;
+    href: string;
+    exampleHref?: string;
+  }>;
+  openGuide(slug: string): void;
+  openApi(symbolId: string): void;
+  openPlayground(presetId: string): Promise<void>;
+  setPlaygroundParam(key: string, value: number | boolean | string): void;
+  stepPlayground(steps: number): {
+    step: number;
+    readouts: Record<string, number>;
+    code: string;
+  };
+  getResourceCounts(): TrackedResourceCounts;
+  dispose(): void;
+}
+
 declare global {
   interface Window {
     gearbox3d?: Gearbox3D;
@@ -175,5 +209,6 @@ declare global {
     __gearboxSiteTest?: GearboxSiteTestHook;
     __gearboxBenchTest?: GearboxBenchTestHook;
     __gearboxCompareTest?: GearboxCompareTestHook;
+    __gearboxDocsTest?: GearboxDocsTestHook;
   }
 }

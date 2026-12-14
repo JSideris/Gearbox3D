@@ -101,7 +101,7 @@ export const multiTurnGearsScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/regression/multi-turn-gears.ts"],
-  docLinks: [{ label: "Joints & Gear Coupling", href: "docs/" }],
+  docLinks: [{ label: "Joints & Gear Coupling", href: "docs/?doc=joints" }],
   relatedTests: [
     "cpp/tests/phase_c_joints_and_simd_perf_tests.cpp::HingeMultiTurnUnwrappedAngleAndGearCoupling",
   ],

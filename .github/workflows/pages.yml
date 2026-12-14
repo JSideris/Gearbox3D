@@ -33,6 +33,8 @@ jobs:
       - run: npm run build:standalone
       - run: npm run typecheck:site
       - run: npm run build:site
+      - name: Validate docs corpus, API links & WASM snippets
+        run: npm run check:docs -- --out dist/docs-check-report.json
       - run: npm run test:site:unit
       - name: Run automated reference scenario sweep
         run: npm run sweep:site -- --presets reference --out dist/sweep-report.json --md dist/sweep-report.md
@@ -50,6 +52,7 @@ jobs:
           name: website-screenshots-and-sweeps
           path: |
             dist/preview-*.png
+            dist/docs-check-report.json
             dist/sweep-report.json
             dist/sweep-report.md
       - uses: actions/upload-pages-artifact@v3

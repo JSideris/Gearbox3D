@@ -179,7 +179,7 @@ export const gliderScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/glider.ts"],
-  docLinks: [{ label: "Aerodynamics & Lifting Surfaces", href: "docs/" }],
+  docLinks: [{ label: "Aerodynamics & Lifting Surfaces", href: "docs/?doc=fluids" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 
   setup(ctx: ScenarioContext): void {

@@ -1,26 +1,71 @@
-# Gearbox3D Implementation Roadmap
+---
+id: roadmap
+title: Implementation Roadmap & Status
+section: Status
+order: 25
+summary: Verified engine implementation status across Phases 0–4, mapped to native C++, TypeScript, WASM, and website test suites alongside explicit current limitations.
+tags: [roadmap, status, testing, limitations, phases]
+examples:
+  - id: marble-machine
+    label: Recirculating Marble Machine (Flagship)
+  - id: cargo-harbour
+    label: Movable-Cargo Harbour (Flagship)
+  - id: seven-box-stack
+    label: Seven-Box Stack
+benchmarks:
+  - id: elastic-sphere-bounce
+    label: Elastic Sphere Bounce
+  - id: spring-lattice
+    label: Spring Lattice (210 Springs)
+api:
+  - Gearbox3D
+  - World
+  - Body
+---
 
-This repository currently provides **Phase 0 (Foundation)**: build toolchain, 3D math, Highway SIMD integration, dense SoA slots, ID defragmentation, `ShapePool`, 3D BVH broadphase, full game loop wiring, and the Gearbox2D-compatible TypeScript wrapper.
+# Gearbox3D Implementation Roadmap & Status
 
-## Phase 1 — Minimal Playable 3D Vertical Slice
-- Analytical narrowphase for `Sphere-Sphere`, `Sphere-Plane`, `Sphere-Box`, `Box-Plane`, and `Box-Box` (SAT + Sutherland-Hodgman face clipping -> 4-point manifold reduction).
-- Scalar 3D PGS contact solver (normal impulse + 2-axis coupled friction cone + warm starting via `ContactID` feature matching + position correction).
-- Energy & stacking native GTest suite (resting stack, bouncing sphere, inclined plane friction).
+Engine Phases 0 through 4 are **Implemented & Verified** across native C++ GTest (both multithreaded and single-threaded builds), Jest TypeScript unit suites, real-WASM smoke verification, and the interactive website test harness.
 
-## Phase 2 — 3D KRB, Islands & SIMD Optimization
-- Derive and validate **3D Kinematic Restitution Balancing (KRB)** with `GEARBOX_DISABLE_KRB=1` ablation tests (`e = 1` bounce energy conservation, loaded stack stability).
-- Full DFS island splitting with per-island sleeping and wake-on-support-loss.
-- Graph coloring for 4-wide Highway SIMD contact preSolve/solve (`contact-constraint.cpp`) + SIMD/scalar parity tests.
-- Flatten `Bvh` into a contiguous node pool with tree rotations and mask/velocity SAH biasing (matching Gearbox2D's `bvh.h`).
-- Multithreaded island/broadphase dispatch via `ThreadPool` (`GEARBOX_MT`).
+## Phase 0 — Foundation & Memory Architecture (Implemented & Verified)
 
-## Phase 3 — General 3D Shapes & Constraints
-- GJK + EPA + face clipping for `Capsule`, `Cylinder`, and `ConvexHull` (`ShapePool`).
-- Static midphase BVH for `TriangleMesh` and `Heightfield` terrain.
-- Complete 3D joint solvers: `BallSocketJoint`, `HingeJoint` (with limits & motor), `DistanceJoint`, `SpringJoint` (CFM + interleave), `SliderJoint`, `GearJoint`.
-- Exact 3D raycast and sphere/AABB overlap narrowphase tests for spatial queries.
+- Build toolchain (Emscripten ST/MT WASM + diagnostic scalar WASM, native C++17 GTest, TypeScript ESM + standalone CDN bundle).
+- 3D math primitives, Highway 4-wide SIMD integration, dense fixed-capacity SoA buffers (`MAX_BODIES = 10,000`, `MAX_FIXTURES = 10,000`), swap-and-pop slot management, monotonic internal ID defragmentation, `ShapePool`, 3D dynamic BVH broadphase, and Gearbox2D-compatible TypeScript wrappers (`BufferView`, `RowView`, `World`, `Body`, `Fixture`).
+- **Verified by:** `cpp/tests/phase0_tests.cpp`, `typescript/tests/world.test.ts`, `scripts/wasm-smoke-test.mjs`.
 
-## Phase 4 — 3D Fluid Dynamics & Ecosystem
-- 3D Buoyancy: exact plane-clipped submerged volume, center of buoyancy, righting torque, and hydrodynamic drag for spheres, boxes, capsules, and convex hulls.
-- 3D Aerodynamics: automatic oriented drag, explicit `DragSurface3D` panels, `LiftingSurface3D` wing polars, and `AirGrid3D` trilinear flow fields.
-- Three.js / WebGPU debug renderer helper and interactive browser showcase.
+## Phase 1 — Analytical Narrowphase & 3D PGS Contact Solver (Implemented & Verified)
+
+- Analytical narrowphase for `Sphere-Sphere`, `Sphere-Plane`, `Sphere-Box`, `Box-Plane`, and `Box-Box` (SAT + Sutherland-Hodgman face clipping -> up to 4-point persistent manifold reduction).
+- 3D Sequential Impulse / PGS contact solver with normal impulse, 2-axis coupled Coulomb friction cone, warm starting via `ContactID` feature matching, and non-linear position correction.
+- **Verified by:** `cpp/tests/phase_a_foundation_narrowphase_tests.cpp`, `cpp/tests/phase_b_solver_krb_inertia_tests.cpp`, `typescript/tests/world.test.ts`.
+
+## Phase 2 — 3D KRB, Islands, Sleeping & SIMD Optimization (Implemented & Verified)
+
+- **3D Kinematic Restitution Balancing (KRB):** Analytic energy tax on position-correction displacement using the 3D normal effective mass and world inverse inertia tensor `R I⁻¹ Rᵀ`, with `GEARBOX_DISABLE_KRB=1` and `world.setHasKrb(bool)` ablation support.
+- DFS island splitting, per-island sleep evaluation, wake-on-support-loss (`removeBody` / impulse / joint wake propagation), and contiguous SAH-biased 3D BVH with tree rotations.
+- Graph-colored 4-wide Highway SIMD contact and integration paths with scalar parity checks and optional multithreaded dispatch via Emscripten pthreads (`GEARBOX_MT`).
+- **Verified by:** `cpp/tests/phase_b_solver_krb_inertia_tests.cpp`, `cpp/tests/phase_c_joints_and_simd_perf_tests.cpp`, `site/tests/phase5-headless.test.mjs`.
+
+## Phase 3 — General 3D Shapes, All 6 Joints & Spatial Queries (Implemented & Verified)
+
+- GJK + EPA + face clipping for `Capsule`, `Cylinder`, and `ConvexHull` (`ShapePool`), plus static midphase BVH for `TriangleMesh` and `Heightfield` terrain.
+- Complete 3D joint solvers: `BallSocketJoint`, `HingeJoint` (with unwrapped multi-turn angles, limits, and motors), `DistanceJoint`, `SpringJoint` (CFM + interleaved PGS order), `SliderJoint` (with limits and motors), and `GearJoint`.
+- Zero-copy 3D BVH queries (`queryAABB`, `queryRadius`, `queryRadiusBatch`, `raycast`) with mask filtering and body exclusion.
+- **Verified by:** `cpp/tests/phase_c_joints_and_simd_perf_tests.cpp`, `cpp/tests/phase_d_shapes_queries_fluids_tests.cpp`, `scripts/wasm-smoke-test.mjs`.
+
+## Phase 4 — 3D Fluid Dynamics, Diagnostics & Ecosystem (Implemented & Verified)
+
+- **3D Buoyancy:** Plane-clipped submerged volume, center of buoyancy, metacentric righting torque, and hydrodynamic drag for spheres, boxes, capsules, cylinders, and convex hulls.
+- **3D Aerodynamics:** Uniform atmosphere and `AirGrid3D` trilinear flow fields, automatic oriented drag, explicit `DragSurface3D` panels, and `LiftingSurface3D` angle-of-attack polars.
+- **Ecosystem & Diagnostics:** `ForceField` box/sphere regions, opt-in zero-overhead read-only diagnostics (`setDiagnosticsEnabled`), `Gearbox3DDebugRenderer` for Three.js/WebGPU, and the interactive website with Examples Workbench, 3-Engine Benchmarks, Compare/Sweep Lab, and Searchable Docs.
+- **Verified by:** `cpp/tests/phase_d_shapes_queries_fluids_tests.cpp`, `typescript/tests/debug-renderer.test.ts`, `site/tests/phase1-headless.test.mjs` through `site/tests/phase6-headless.test.mjs`.
+
+## Explicit Current Limitations
+
+See [Current Limitations](guides/limitations.md) for full details and workarounds:
+
+1. **Speculative contact margin instead of swept CCD/TOI:** Fast thin projectiles can tunnel if displacement per substep exceeds body thickness plus `speculativeMargin`.
+2. **Fixed SoA capacity (`MAX_BODIES = 10,000`, `MAX_FIXTURES = 10,000`):** Dense pre-allocated buffers avoid runtime reallocation inside hot loops but cap active counts per world.
+3. **Flat-plane water surface:** `world.setWater()` models a single arbitrary 3D plane (`surfacePoint`, `normal`, `density`, `velocity`) rather than dynamic heightfield waves.
+4. **COOP/COEP requirement for MT pthreads:** `mode: "mt"` requires `crossOriginIsolated` + `SharedArrayBuffer`; static hosts without those headers automatically use ST mode under `mode: "auto"`.
+5. **Static concave meshes:** `TRIANGLE_MESH` and `HEIGHTFIELD` are designed for `FIXED_OBJECT` terrain/scenery; dynamic bodies should use primitives, compounds, or `CONVEX_HULL`.

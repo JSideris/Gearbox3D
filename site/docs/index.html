@@ -4,16 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="gearbox-site-root" content=".." />
-    <title>Docs — Gearbox3D</title>
+    <title>Docs &amp; API Reference — Gearbox3D</title>
     <meta
       name="description"
-      content="Gearbox3D documentation, architecture guides, and quickstart for npm and standalone HTML."
+      content="Searchable Gearbox3D documentation, generated TypeScript API reference, live parameter-driven 3D playground, and machine-readable llms.txt outputs."
     />
     <link rel="icon" href="../mark.svg" />
     <link rel="stylesheet" href="../style.css" />
+    <script defer src="../gearbox3d.js"></script>
     <script type="module" src="../assets/docs.js"></script>
   </head>
-  <body id="top">
+  <body id="top" class="docs-body">
     <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
       <symbol id="github" viewBox="0 0 24 24">
         <path
@@ -40,114 +41,86 @@
         >
       </div>
     </header>
-    <main class="wrap page-main">
-      <div class="page-head">
-        <div>
-          <div class="label">Documentation</div>
-          <h1 class="page-title">Gearbox3D Guides &amp; API</h1>
-          <p>
-            Start a WebAssembly SIMD 3D physics world in seconds, explore the
-            zero-copy SoA memory model, or run scenarios headlessly in Node.
-          </p>
+
+    <main class="docs-main">
+      <div class="docs-topbar">
+        <div class="wrap docs-topbar-inner">
+          <button
+            type="button"
+            id="docs-toggle-nav"
+            class="docs-btn docs-mobile-nav-btn"
+            aria-expanded="false"
+            aria-controls="docs-sidebar"
+          >
+            Menu
+          </button>
+
+          <div class="docs-search-box">
+            <input
+              id="docs-search"
+              type="search"
+              placeholder="Search guides, API symbols (e.g. createHingeJoint, setBuoyancy), or examples… (/)"
+              aria-label="Search documentation, API symbols, and examples"
+              autocomplete="off"
+            />
+            <select
+              id="docs-search-scope"
+              aria-label="Search scope"
+            >
+              <option value="all">All</option>
+              <option value="guide">Guides</option>
+              <option value="api">API</option>
+              <option value="example">Examples</option>
+            </select>
+            <div
+              id="docs-search-results"
+              class="docs-search-results"
+              role="listbox"
+              hidden
+            ></div>
+          </div>
+
+          <div class="docs-quick-jumps" aria-label="Documentation sections">
+            <button type="button" class="docs-pill" data-docs-jump="guides">
+              Guides
+            </button>
+            <button type="button" class="docs-pill" data-docs-jump="api">
+              API Reference
+            </button>
+            <button type="button" class="docs-pill" data-docs-jump="playground">
+              Playground
+            </button>
+            <a class="docs-pill" href="llms.txt">llms.txt</a>
+            <span id="docs-version-badge" class="docs-version-pill">v0.1.1</span>
+          </div>
         </div>
       </div>
 
-      <section class="panel-block">
-        <h2>Core References</h2>
-        <div class="docs-grid">
-          <a
-            class="doc-card"
-            href="https://github.com/JSideris/Gearbox3D/blob/master/docs/overview.md"
-          >
-            <small>01 / API</small>
-            <h3>API Overview ↗</h3>
-            <p>
-              Bodies, fixtures, shapes, joints, buoyancy, aerodynamics, and
-              spatial queries in TypeScript.
-            </p>
-          </a>
-          <a
-            class="doc-card"
-            href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-pipeline.md"
-          >
-            <small>02 / SOLVER</small>
-            <h3>Simulation Pipeline ↗</h3>
-            <p>
-              Interleaved PGS solver order, persistent 4-point manifolds, and 3D
-              Kinematic Restitution Balancing (KRB).
-            </p>
-          </a>
-          <a
-            class="doc-card"
-            href="https://github.com/JSideris/Gearbox3D/blob/master/docs/architecture-wasm-memory.md"
-          >
-            <small>03 / MEMORY</small>
-            <h3>WASM Memory Layout ↗</h3>
-            <p>
-              Dense SoA typed-array buffers, ShapePool handles, and automatic
-              heap-growth view refresh.
-            </p>
-          </a>
-          <a
-            class="doc-card"
-            href="../examples/?scene=seven-box-stack&preset=reference&seed=1"
-          >
-            <small>04 / LIVE</small>
-            <h3>Seven-Box Stack Demo ↗</h3>
-            <p>
-              Inspect the canonical stacking stability scenario in showcase,
-              interactive, or debug wireframe mode.
-            </p>
-          </a>
-        </div>
-      </section>
+      <div id="docs-backdrop" class="docs-backdrop" hidden></div>
 
-      <section class="panel-block">
-        <h2>Quickstart</h2>
-        <div class="docs-quickstart">
-          <div>
-            <p>
-              Install via <code>npm install gearbox3d</code> or drop the
-              standalone bundle beside an HTML file.
-            </p>
-            <div class="actions">
-              <a
-                class="btn primary"
-                id="package"
-                href="https://www.npmjs.com/package/gearbox3d"
-                >View on npm ↗</a
-              >
-              <a class="btn" href="../benchmarks/">Adapter Matrix</a>
-            </div>
+      <div class="wrap docs-shell">
+        <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+          <div class="docs-sidebar-mobile-head">
+            <strong>Documentation</strong>
+            <button type="button" id="docs-close-nav" class="docs-btn">Close</button>
           </div>
-          <div class="snippet">
-            <div>
-              <button id="npm" aria-pressed="true">npm</button
-              ><button id="standalone" aria-pressed="false">
-                Standalone HTML</button
-              ><button id="copy" data-copy="pre code">Copy</button>
-            </div>
-            <pre><code>&lt;script src="gearbox3d.js"&gt;&lt;/script&gt;
-&lt;script type="module"&gt;
-  const engine = window.gearbox3d;
-  await engine.init({ mode: "st" });
-  const world = engine.createWorld();
-  world.setGravity(0, -9.81, 0);
-  world.setTimeStep(1 / 60);
+          <div id="docs-nav-guides" class="docs-nav-block"></div>
+          <details id="docs-nav-api-details" class="docs-nav-block">
+            <summary class="docs-nav-summary">Generated API Reference</summary>
+            <div id="docs-nav-api"></div>
+          </details>
+          <div id="docs-nav-playground" class="docs-nav-block"></div>
+          <div id="docs-nav-machine" class="docs-nav-block"></div>
+        </aside>
 
-  const ball = world.createBody({
-    id: 1, y: 10, radius: 0.5,
-    shape: engine.shapes.SPHERE, density: 1
-  });
+        <article id="docs-content" class="docs-content" aria-live="polite">
+          <p class="docs-loading">Loading versioned documentation…</p>
+        </article>
 
-  for (let i = 0; i &lt; 60; i++) world.step();
-  document.body.textContent = ball.y.toFixed(2) + " m";
-  world.destroy();
-&lt;/script&gt;</code></pre>
-          </div>
-        </div>
-      </section>
+        <aside id="docs-toc" class="docs-toc" aria-label="On this page"></aside>
+      </div>
     </main>
+
     <footer class="wrap">
       <a class="brand" data-home-link href="../"
         ><img width="26" src="../mark.svg" alt="" />Gearbox3D</a

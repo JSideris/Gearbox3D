@@ -105,7 +105,7 @@ export const elasticHeadOnSpheresScenario: ScenarioDefinition = {
     },
   },
   sourceFiles: ["site/src/scenarios/catalogue/elastic-head-on-spheres.ts"],
-  docLinks: [{ label: "KRB & Energy Conservation", href: "docs/" }],
+  docLinks: [{ label: "KRB & Energy Conservation", href: "docs/?doc=collisions" }],
   relatedTests: [
     "cpp/tests/collision_and_energy_tests.cpp::SphereSphereHeadOnElasticCollision",
     "cpp/tests/collision_and_energy_tests.cpp::BouncingSphereConservesEnergyUnderKrb",

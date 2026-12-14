@@ -303,7 +303,10 @@ async function runPhase2WorkbenchAndCatalogueCheck({ browser, origin, basePath }
     const allIds = await page.evaluate(() =>
       window.__gearboxSiteTest.listScenarioIds(),
     );
-    assert.equal(allIds.length, 32, `Expected all 32 scenarios registered, got ${allIds.length}`);
+    assert.ok(
+      allIds.length >= 34,
+      `Expected >= 34 scenarios registered, got ${allIds.length}`,
+    );
     const maxGeomsSeen = [];
     for (const id of allIds) {
       await page.evaluate((scId) => {

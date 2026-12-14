@@ -237,6 +237,76 @@ body:has(.big) {
 .cards button:hover strong {
   color: #cb410e;
 }
+#flagships {
+  border-top: 1px solid var(--line);
+}
+.flagship-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 26px;
+}
+.flagship-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px;
+  border-radius: 16px;
+  border: 1px solid #d7dae0;
+  background: var(--paper);
+}
+.flagship-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.flagship-badge {
+  font:
+    600 11px Mono,
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  background: #d83c0014;
+  border: 1px solid #d83c0033;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+.flagship-tag {
+  font:
+    12px Mono,
+    monospace;
+  color: var(--muted);
+}
+.flagship-card h3 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.flagship-card p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #464c54;
+  flex: 1;
+}
+.flagship-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 6px;
+}
+.flagship-doc-link {
+  font:
+    600 14px Mono,
+    monospace;
+  color: var(--ink);
+}
+.flagship-doc-link:hover {
+  color: var(--accent);
+}
 #engine {
   border-top: 1px solid var(--line);
 }
@@ -287,6 +357,7 @@ body:has(.big) {
 @media (max-width: 780px) {
   .split,
   .cards,
+  .flagship-grid,
   .features,
   #docs .wrap {
     grid-template-columns: 100%;

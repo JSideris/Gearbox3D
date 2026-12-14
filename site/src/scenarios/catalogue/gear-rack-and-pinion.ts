@@ -90,7 +90,7 @@ export const gearRackAndPinionScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/gear-rack-and-pinion.ts"],
-  docLinks: [{ label: "Gear & Slider Joints", href: "docs/" }],
+  docLinks: [{ label: "Gear & Slider Joints", href: "docs/?doc=joints" }],
   relatedTests: [
     "cpp/tests/phase_c_joints_and_simd_perf_tests.cpp::GearJointOffCenterSliderLeverArmCoupling",
   ],

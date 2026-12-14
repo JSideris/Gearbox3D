@@ -210,7 +210,7 @@ export const sevenBoxStackScenario: ScenarioDefinition = {
     "cpp/src/solvers/contact-constraint.cpp",
   ],
   docLinks: [
-    { label: "Simulation pipeline", href: "docs/" },
+    { label: "Simulation pipeline", href: "docs/?doc=architecture-pipeline" },
     {
       label: "C++ solver KRB & inertia tests",
       href: "https://github.com/JSideris/Gearbox3D/blob/master/cpp/tests/phase_b_solver_krb_inertia_tests.cpp",

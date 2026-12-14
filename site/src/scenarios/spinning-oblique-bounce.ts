@@ -173,7 +173,7 @@ export const spinningObliqueBounceScenario: ScenarioDefinition = {
     },
   },
   docLinks: [
-    { label: "KRB & Solver Architecture", href: "docs/" },
+    { label: "KRB & Solver Architecture", href: "docs/?doc=architecture-pipeline" },
     {
       label: "C++ KRB Inertia Tests",
       href: "https://github.com/JSideris/Gearbox3D/blob/master/cpp/tests/phase_b_solver_krb_inertia_tests.cpp",

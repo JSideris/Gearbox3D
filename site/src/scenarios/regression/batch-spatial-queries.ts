@@ -96,7 +96,7 @@ export const batchSpatialQueriesScenario: ScenarioDefinition = {
     queryHits: true,
   },
   sourceFiles: ["site/src/scenarios/regression/batch-spatial-queries.ts"],
-  docLinks: [{ label: "Zero-Copy Spatial Queries", href: "docs/" }],
+  docLinks: [{ label: "Zero-Copy Spatial Queries", href: "docs/?doc=queries" }],
   relatedTests: [
     "scripts/wasm-smoke-test.mjs::queryRadiusBatch",
     "cpp/tests/phase3_shapes_joints_queries_tests.cpp::ExactRaycastAndSphereOverlapQueries",

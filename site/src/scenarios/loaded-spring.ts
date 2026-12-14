@@ -150,7 +150,7 @@ export const loadedSpringScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/loaded-spring.ts"],
-  docLinks: [{ label: "Interleaved PGS Solver", href: "docs/" }],
+  docLinks: [{ label: "Interleaved PGS Solver", href: "docs/?doc=joints" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 
   setup(ctx: ScenarioContext): void {

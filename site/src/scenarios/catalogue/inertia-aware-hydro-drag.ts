@@ -90,7 +90,7 @@ export const inertiaAwareHydroDragScenario: ScenarioDefinition = {
     waterPlane: true,
   },
   sourceFiles: ["site/src/scenarios/catalogue/inertia-aware-hydro-drag.ts"],
-  docLinks: [{ label: "Hydrodynamic Drag & Buoyancy", href: "docs/" }],
+  docLinks: [{ label: "Hydrodynamic Drag & Buoyancy", href: "docs/?doc=fluids" }],
   relatedTests: [
     "cpp/tests/phase_d_fluids_fidelity_tests.cpp::InertiaAwareHydrodynamicAngularDrag",
   ],

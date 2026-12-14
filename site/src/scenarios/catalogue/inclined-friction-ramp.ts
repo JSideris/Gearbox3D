@@ -99,7 +99,7 @@ export const inclinedFrictionRampScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/inclined-friction-ramp.ts"],
-  docLinks: [{ label: "2-Axis Coulomb Friction", href: "docs/" }],
+  docLinks: [{ label: "2-Axis Coulomb Friction", href: "docs/?doc=collisions" }],
   relatedTests: [
     "cpp/tests/collision_and_energy_tests.cpp::InclinedPlaneFrictionHoldsHighFrictionAndSlidesLowFriction",
   ],

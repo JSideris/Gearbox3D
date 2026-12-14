@@ -197,7 +197,7 @@ export const floatingHullScenario: ScenarioDefinition = {
     waterPlane: true,
   },
   sourceFiles: ["site/src/scenarios/floating-hull.ts"],
-  docLinks: [{ label: "Fluid Dynamics & Buoyancy", href: "docs/" }],
+  docLinks: [{ label: "Fluid Dynamics & Buoyancy", href: "docs/?doc=fluids" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 
   setup(ctx: ScenarioContext): void {

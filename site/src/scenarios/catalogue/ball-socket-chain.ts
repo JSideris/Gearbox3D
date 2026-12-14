@@ -89,7 +89,7 @@ export const ballSocketChainScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/ball-socket-chain.ts"],
-  docLinks: [{ label: "Ball-Socket & Bilateral Joints", href: "docs/" }],
+  docLinks: [{ label: "Ball-Socket & Bilateral Joints", href: "docs/?doc=joints" }],
   relatedTests: [
     "cpp/tests/phase3_shapes_joints_queries_tests.cpp::BallSocketDistanceAndSpringJoints",
   ],

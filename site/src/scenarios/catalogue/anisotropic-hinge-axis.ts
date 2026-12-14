@@ -93,7 +93,7 @@ export const anisotropicHingeAxisScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/catalogue/anisotropic-hinge-axis.ts"],
-  docLinks: [{ label: "Coupled 2×2 Hinge Solver", href: "docs/" }],
+  docLinks: [{ label: "Coupled 2×2 Hinge Solver", href: "docs/?doc=joints" }],
   relatedTests: [
     "cpp/tests/phase_c_joints_and_simd_perf_tests.cpp::HingeAnisotropicCoupled2x2AxisAlignment",
   ],

@@ -148,7 +148,7 @@ export const triangleSeamTraversalScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/triangle-seam-traversal.ts"],
-  docLinks: [{ label: "Collision Shapes", href: "docs/" }],
+  docLinks: [{ label: "Collision Shapes", href: "docs/?doc=shapes" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 
   setup(ctx: ScenarioContext): void {

@@ -511,6 +511,27 @@ function startBenchmarksPage(): void {
   tabFormal?.addEventListener("click", () => switchView("formal"));
   tabVisual?.addEventListener("click", () => switchView("visual"));
 
+  // Apply additive deep-link query params (?workload=, ?profile=, ?view=)
+  const urlParams = new URLSearchParams(window.location.search);
+  const requestedWorkload = urlParams.get("workload");
+  if (requestedWorkload && getBenchmarkWorkload(requestedWorkload)) {
+    workloadFilterSel.value = requestedWorkload;
+    if (cmpWorkloadSel) cmpWorkloadSel.value = requestedWorkload;
+  }
+  const requestedProfile = urlParams.get("profile");
+  if (
+    requestedProfile === "defaults" ||
+    requestedProfile === "matched-workload" ||
+    requestedProfile === "matched-accuracy"
+  ) {
+    if (profileSel) profileSel.value = requestedProfile;
+    if (cmpProfileSel) cmpProfileSel.value = requestedProfile;
+  }
+  const requestedView = urlParams.get("view");
+  if (requestedView === "formal" || requestedView === "visual") {
+    switchView(requestedView);
+  }
+
   function renderResultsTable(report: BenchmarkSuiteReportV1): void {
     const renderSection = (
       title: string,
