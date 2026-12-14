@@ -5,7 +5,18 @@ import type {
   BenchmarkSuiteOptions,
   BenchmarkSuiteReportV1,
 } from "../benchmarks/types.js";
+import type {
+  ComparisonMode,
+  ComparisonStepRecord,
+  ComparisonSummary,
+  DivergenceClassification,
+  DualComparisonRequest,
+  SweepReportV1,
+  SweepSummary,
+} from "../compare/types.js";
+import type { CompareViewMode } from "../renderer/dual-build-compare-viewer.js";
 import type { TrackedResourceCounts } from "../renderer/types.js";
+import type { StepInputAction } from "../scenarios/types.js";
 
 export interface GearboxSiteTestHook {
   readonly scenarioId: string;
@@ -123,11 +134,46 @@ export interface GearboxBenchTestHook {
   dispose(): void;
 }
 
+export interface GearboxCompareTestHook {
+  getState(): {
+    ready: boolean;
+    mode: ComparisonMode;
+    scenarioId: string;
+    presetId: string;
+    seed: number;
+    step: number;
+    viewMode: CompareViewMode;
+    classification: DivergenceClassification;
+    firstDivergenceStep: number | null;
+    firstFailedInvariantStep: number | null;
+    baselineBuildHash: string;
+    candidateBuildHash: string;
+    iframeCount: number;
+  };
+  startComparison(opts: DualComparisonRequest): Promise<ComparisonSummary>;
+  step(count: number): Promise<ComparisonStepRecord | null>;
+  enqueueSharedAction(
+    action: Omit<StepInputAction, "step"> & { step?: number },
+  ): Promise<StepInputAction | null>;
+  jumpToFirstFailure(): {
+    jumped: boolean;
+    step: number | null;
+    failedChecks: Array<{ id: string; label: string; step: number }>;
+  };
+  setViewMode(mode: CompareViewMode): void;
+  loadSweepReport(reportJsonOrObj: string | SweepReportV1): SweepSummary;
+  openSweepCase(caseId: string): Promise<ComparisonSummary>;
+  getDiffCsv(): string;
+  getResourceCounts(): TrackedResourceCounts & { iframes: number };
+  dispose(): Promise<void>;
+}
+
 declare global {
   interface Window {
     gearbox3d?: Gearbox3D;
     gearbox3dStandalone?: unknown;
     __gearboxSiteTest?: GearboxSiteTestHook;
     __gearboxBenchTest?: GearboxBenchTestHook;
+    __gearboxCompareTest?: GearboxCompareTestHook;
   }
 }

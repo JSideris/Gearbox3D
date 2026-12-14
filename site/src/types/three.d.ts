@@ -1,5 +1,6 @@
 declare module "three" {
   export const PCFSoftShadowMap: number;
+  export const FrontSide: number;
   export const DoubleSide: number;
 
   export const MathUtils: {
@@ -192,6 +193,14 @@ declare module "three" {
 
   export class Material {
     dispose(): void;
+  }
+
+  export class MeshBasicMaterial extends Material {
+    color: Color;
+    wireframe: boolean;
+    transparent: boolean;
+    opacity: number;
+    constructor(params?: Record<string, unknown>);
   }
 
   export class MeshStandardMaterial extends Material {

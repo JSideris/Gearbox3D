@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "current-simd",
+      "label": "Current Build (SIMD128 · ST/MT)",
+      "role": "current",
+      "bundleUrl": "../gearbox3d.js",
+      "isa": "wasm-simd128",
+      "supportedModes": ["st", "mt"],
+      "description": "Current Gearbox3D standalone bundle compiled with WASM SIMD128 (ST + MT delta patch)."
+    },
+    {
+      "id": "current-scalar",
+      "label": "Current Diagnostic Scalar (HWY_EMU128 · ST)",
+      "role": "diagnostic",
+      "bundleUrl": "../gearbox3d-scalar.js",
+      "isa": "wasm-scalar-emu128",
+      "supportedModes": ["st"],
+      "description": "Diagnostic scalar WASM build compiled via -DHWY_COMPILE_ONLY_EMU128 with zero WASM SIMD128 instructions.",
+      "unavailableReason": "Scalar diagnostic bundle was not built. Run `npm run build:cpp:scalar && npm run build:site`."
+    },
+    {
+      "id": "pinned-baseline",
+      "label": "Pinned Release Baseline",
+      "role": "baseline",
+      "bundleUrl": "../baselines/pinned-baseline.js",
+      "isa": "wasm-simd128",
+      "supportedModes": ["st", "mt"],
+      "description": "Optional pinned release standalone bundle supplied via site/baselines/pinned-baseline.js or GEARBOX_BASELINE_BUNDLE.",
+      "unavailableReason": "No pinned release baseline bundle is included in this build. Set GEARBOX_BASELINE_BUNDLE=<path> before `npm run build:site` or upload a local .js bundle."
+    }
+  ]
+}

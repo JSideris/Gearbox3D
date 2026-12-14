@@ -17,6 +17,9 @@ declare module "virtual:build-metadata" {
     wasmStSha256: string;
     wasmMtSha256: string;
     standaloneSha256: string;
+    wasmScalarSha256: string;
+    scalarStandaloneSha256: string;
+    scalarBundleAvailable: boolean;
     builtAt: string;
     toolchain: string;
     engines: {

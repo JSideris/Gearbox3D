@@ -1,9 +1,10 @@
-export type SiteRoute = "home" | "examples" | "benchmarks" | "docs";
+export type SiteRoute = "home" | "examples" | "benchmarks" | "compare" | "docs";
 
 const ROUTE_PATHS: Record<SiteRoute, string> = {
   home: "",
   examples: "examples/",
   benchmarks: "benchmarks/",
+  compare: "compare/",
   docs: "docs/",
 };
 

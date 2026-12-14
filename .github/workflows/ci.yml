@@ -72,6 +72,9 @@ jobs:
       - name: Build WASM Core
         run: npm run build:cpp
 
+      - name: Build Scalar Diagnostic WASM Core
+        run: npm run build:cpp:scalar
+
       - name: Build TypeScript Wrapper
         run: npm run build:ts
 

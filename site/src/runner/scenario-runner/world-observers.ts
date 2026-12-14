@@ -72,14 +72,20 @@ export class WorldObservers {
         : p.hasKrb !== undefined
           ? Boolean(p.hasKrb)
           : true;
+    const velItersMeta = ctx.getMeta<number>("velocityIterations");
     const velIters =
-      p.velocityIterations !== undefined
-        ? Math.round(Number(p.velocityIterations))
-        : 10;
+      velItersMeta !== undefined
+        ? Math.round(velItersMeta)
+        : p.velocityIterations !== undefined
+          ? Math.round(Number(p.velocityIterations))
+          : 10;
+    const posItersMeta = ctx.getMeta<number>("positionIterations");
     const posIters =
-      p.positionIterations !== undefined
-        ? Math.round(Number(p.positionIterations))
-        : 4;
+      posItersMeta !== undefined
+        ? Math.round(posItersMeta)
+        : p.positionIterations !== undefined
+          ? Math.round(Number(p.positionIterations))
+          : 4;
     const airMeta = ctx.getMeta<{
       density: number;
       velocity: [number, number, number];

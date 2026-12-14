@@ -51,9 +51,10 @@ for (const name of [
 }
 
 // Multi-route static HTML entrypoints (HTTP 200 under / and /Gearbox3D/)
-for (const route of ["examples", "benchmarks", "docs"]) {
+for (const route of ["examples", "benchmarks", "compare", "docs"]) {
   copy(`${route}/index.html`, `${route}/index.html`);
 }
+copy("compare/runtime-host.html", "compare/runtime-host.html");
 
 // Bundled fonts & third-party licenses
 for (const font of ["inter", "jetbrains-mono"]) {
@@ -185,6 +186,8 @@ function computeBuildMetadata() {
   } catch {
     // fallback
   }
+  const scalarStandalonePath = path.join(outDir, "gearbox3d-scalar.js");
+  const scalarStandaloneSha256 = sha256File(scalarStandalonePath);
   return {
     packageVersion,
     gitCommit: readGitCommitSafe(repoRoot),
@@ -197,6 +200,11 @@ function computeBuildMetadata() {
     standaloneSha256: sha256File(
       path.join(repoRoot, "dist/standalone/gearbox3d.js"),
     ),
+    wasmScalarSha256: sha256File(
+      path.join(repoRoot, "dist/wasm/gearbox3d-module-scalar.wasm"),
+    ),
+    scalarStandaloneSha256,
+    scalarBundleAvailable: scalarStandaloneSha256 !== "missing",
     builtAt: new Date().toISOString(),
     toolchain: `emscripten+esbuild@${esbuildVersion}`,
     engines: {
@@ -212,6 +220,115 @@ function computeBuildMetadata() {
       ),
     },
   };
+}
+
+async function buildScalarStandaloneIfAvailable() {
+  const scalarJsPath = path.join(
+    repoRoot,
+    "dist/wasm/gearbox3d-module-scalar.js",
+  );
+  const scalarWasmPath = path.join(
+    repoRoot,
+    "dist/wasm/gearbox3d-module-scalar.wasm",
+  );
+  if (!fs.existsSync(scalarJsPath) || !fs.existsSync(scalarWasmPath)) {
+    return false;
+  }
+
+  const scalarWasmBase64 = fs.readFileSync(scalarWasmPath).toString("base64");
+  const scalarEntryPath = path.join(repoRoot, "typescript/src/cdn.ts");
+  const scalarOutPath = path.join(outDir, "gearbox3d-scalar.js");
+
+  const scalarGlueAliasPlugin = {
+    name: "gearbox-scalar-glue-alias",
+    setup(pluginBuild) {
+      pluginBuild.onResolve(
+        { filter: /gearbox3d-module-(st|mt)\.js$/ },
+        () => ({ path: scalarJsPath }),
+      );
+    },
+  };
+
+  await build({
+    absWorkingDir: repoRoot,
+    entryPoints: [scalarEntryPath],
+    outfile: scalarOutPath,
+    bundle: true,
+    format: "iife",
+    globalName: "gearbox3dStandalone",
+    platform: "browser",
+    minify: true,
+    sourcemap: true,
+    external: ["module"],
+    define: {
+      __WASM_ST_BASE64__: JSON.stringify(scalarWasmBase64),
+      __WASM_MT_PATCH_BASE64__: "undefined",
+      "import.meta.url": "globalThis.location.href",
+    },
+    loader: {
+      ".ts": "ts",
+    },
+    plugins: [scalarGlueAliasPlugin],
+  });
+  return true;
+}
+
+function emitBaselinesManifest(metadata) {
+  const manifestSrcPath = path.join(siteDir, "baselines/manifest.json");
+  const raw = JSON.parse(fs.readFileSync(manifestSrcPath, "utf8"));
+  const baselinesOutDir = path.join(outDir, "baselines");
+  fs.mkdirSync(baselinesOutDir, { recursive: true });
+
+  // Optional pinned baseline bundle from site/baselines/pinned-baseline.js or env var
+  const envBaseline = process.env.GEARBOX_BASELINE_BUNDLE?.trim();
+  const localPinnedSrc = path.join(siteDir, "baselines/pinned-baseline.js");
+  const pinnedDest = path.join(baselinesOutDir, "pinned-baseline.js");
+  if (envBaseline) {
+    const resolvedEnv = path.resolve(repoRoot, envBaseline);
+    if (fs.existsSync(resolvedEnv)) {
+      fs.copyFileSync(resolvedEnv, pinnedDest);
+    }
+  } else if (fs.existsSync(localPinnedSrc)) {
+    fs.copyFileSync(localPinnedSrc, pinnedDest);
+  }
+
+  const entries = (raw.entries || []).map((entry) => {
+    // Resolve bundleUrl relative to dist/site/compare/ (e.g. "../gearbox3d.js")
+    const targetAbs = path.resolve(outDir, "compare", entry.bundleUrl);
+    const exists =
+      targetAbs.startsWith(outDir + path.sep) && fs.existsSync(targetAbs);
+    const bundleSha256 = exists ? sha256File(targetAbs) : "missing";
+    let wasmSha256 = "unknown";
+    if (entry.id === "current-simd") {
+      wasmSha256 = metadata.wasmStSha256;
+    } else if (entry.id === "current-scalar") {
+      wasmSha256 = metadata.wasmScalarSha256;
+    } else if (exists) {
+      wasmSha256 = bundleSha256;
+    }
+    return {
+      ...entry,
+      available: exists,
+      bundleSha256,
+      wasmSha256,
+      unavailableReason: exists
+        ? undefined
+        : entry.unavailableReason || "Bundle artifact not present in dist/site.",
+    };
+  });
+
+  const manifestOut = {
+    schemaVersion: raw.schemaVersion ?? 1,
+    generatedAt: metadata.builtAt,
+    gitCommit: metadata.gitCommit,
+    packageVersion: metadata.packageVersion,
+    entries,
+  };
+  fs.writeFileSync(
+    path.join(baselinesOutDir, "manifest.json"),
+    JSON.stringify(manifestOut, null, 2) + "\n",
+    "utf8",
+  );
 }
 
 // Build-time scenario TypeScript source embedding plugin (offline, zero runtime fetches)
@@ -238,20 +355,21 @@ const scenarioSourcesPlugin = {
 };
 
 // Build-time metadata & artifact hash plugin (shared across browser & headless Node)
-const buildMetadataPlugin = {
-  name: "gearbox-build-metadata",
-  setup(build) {
-    const metadata = computeBuildMetadata();
-    build.onResolve({ filter: /^virtual:build-metadata$/ }, () => ({
-      path: "virtual:build-metadata",
-      namespace: "gearbox-metadata",
-    }));
-    build.onLoad({ filter: /.*/, namespace: "gearbox-metadata" }, () => ({
-      contents: `export const BUILD_METADATA = ${JSON.stringify(metadata)};\n`,
-      loader: "js",
-    }));
-  },
-};
+function createBuildMetadataPlugin(metadata) {
+  return {
+    name: "gearbox-build-metadata",
+    setup(build) {
+      build.onResolve({ filter: /^virtual:build-metadata$/ }, () => ({
+        path: "virtual:build-metadata",
+        namespace: "gearbox-metadata",
+      }));
+      build.onLoad({ filter: /.*/, namespace: "gearbox-metadata" }, () => ({
+        contents: `export const BUILD_METADATA = ${JSON.stringify(metadata)};\n`,
+        loader: "js",
+      }));
+    },
+  };
+}
 
 // Node-only externalization for third-party WASM compat modules so dist/site-node/headless.mjs
 // stays fast to load and resolves them lazily from site/node_modules regardless of CWD.
@@ -275,6 +393,13 @@ const nodeThirdPartyResolvePlugin = {
 };
 
 async function runBuilds() {
+  // Optional diagnostic scalar WASM standalone bundle (must run before metadata hashing)
+  await buildScalarStandaloneIfAvailable();
+
+  const metadata = computeBuildMetadata();
+  emitBaselinesManifest(metadata);
+  const buildMetadataPlugin = createBuildMetadataPlugin(metadata);
+
   // Bundled stylesheet (inlines site/styles/*.css into dist/site/style.css)
   await build({
     absWorkingDir: siteDir,
@@ -285,13 +410,15 @@ async function runBuilds() {
     external: ["*.woff2", "*.webp"],
   });
 
-  // Browser ESM bundles with code-splitting across Home, Examples, Benchmarks, Docs
+  // Browser ESM bundles with code-splitting across Home, Examples, Benchmarks, Compare, Docs
   await build({
     absWorkingDir: siteDir,
     entryPoints: {
       home: "src/pages/home.ts",
       examples: "src/pages/examples.ts",
       benchmarks: "src/pages/benchmarks.ts",
+      compare: "src/pages/compare.ts",
+      "compare-runtime": "src/pages/compare-runtime.ts",
       docs: "src/pages/docs.ts",
     },
     outdir: assetsDir,
@@ -302,7 +429,7 @@ async function runBuilds() {
     sourcemap: true,
     target: "es2022",
     chunkNames: "chunks/[name]-[hash]",
-    external: ["node:module", "node:fs", "node:path", "node:url"],
+    external: ["node:module", "node:fs", "node:path", "node:url", "node:crypto"],
     plugins: [scenarioSourcesPlugin, buildMetadataPlugin],
   });
 

@@ -51,6 +51,13 @@ export type {
   StepSnapshot,
 };
 
+export interface WorldSolverOverrides {
+  hasKrb?: boolean;
+  velocityIterations?: number;
+  positionIterations?: number;
+  velocitySubSteps?: number;
+}
+
 export interface ScenarioRunnerOptions extends ScenarioOverrides {
   actions?: StepInputAction[];
   telemetryConfig?: TelemetryRecorderConfig;
@@ -60,6 +67,7 @@ export interface ScenarioRunnerOptions extends ScenarioOverrides {
   enableDiagnostics?: boolean;
   monitorOverrides?: PartialAnomalyMonitorConfig;
   historyCapacity?: number;
+  worldOverrides?: WorldSolverOverrides;
 }
 
 function nowMs(): number {
@@ -158,6 +166,30 @@ export class ScenarioRunner {
     this.ctx = ctx;
 
     this.scenario.setup(ctx);
+
+    const wo = this.options.worldOverrides;
+    if (wo) {
+      if (wo.hasKrb !== undefined) {
+        world.setHasKrb(wo.hasKrb);
+        ctx.setMeta("hasKrb", wo.hasKrb);
+      }
+      if (wo.velocityIterations !== undefined) {
+        const vel = Math.max(1, Math.round(wo.velocityIterations));
+        world.setVelocityIterations(vel);
+        ctx.setMeta("velocityIterations", vel);
+      }
+      if (wo.positionIterations !== undefined) {
+        const pos = Math.max(0, Math.round(wo.positionIterations));
+        world.setPositionIterations(pos);
+        ctx.setMeta("positionIterations", pos);
+      }
+      if (wo.velocitySubSteps !== undefined) {
+        const sub = Math.max(1, Math.round(wo.velocitySubSteps));
+        world.setVelocitySubSteps(sub);
+        ctx.setMeta("velocitySubSteps", sub);
+      }
+    }
+
     this.observers.syncEnvironmentFromSetup(world, ctx);
 
     if (this.options.captureEvents) {
@@ -434,6 +466,12 @@ export class ScenarioRunner {
 
   getConfig(): ResolvedScenarioConfig {
     return this.config;
+  }
+
+  getWorldOverrides(): WorldSolverOverrides | undefined {
+    return this.options.worldOverrides
+      ? { ...this.options.worldOverrides }
+      : undefined;
   }
 
   getWorld(): World | null {

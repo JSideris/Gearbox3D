@@ -16,6 +16,7 @@ import {
   ScenarioRunner,
   type PhysicsEventRecord,
   type RunSummary,
+  type WorldSolverOverrides,
 } from "./scenario-runner.js";
 
 export const REPRO_SCHEMA_VERSION = 1 as const;
@@ -42,6 +43,7 @@ export interface ReproSettings {
   positionIterations: number;
   diagnosticsEnabled: boolean;
   monitors?: PartialAnomalyMonitorConfig | AnomalyMonitorConfig;
+  worldOverrides?: WorldSolverOverrides;
 }
 
 export interface ReproObservedData {
@@ -183,6 +185,7 @@ export function createReproReport(
     .getUserActions()
     .filter((a) => (targetStep === 0 ? a.step === 0 : a.step < targetStep));
 
+  const worldOverrides = runner.getWorldOverrides();
   const report: ReproReportV1 = {
     schemaVersion: REPRO_SCHEMA_VERSION,
     kind: "gearbox3d-repro",
@@ -204,6 +207,7 @@ export function createReproReport(
       positionIterations: env.positionIterations,
       diagnosticsEnabled: runner.getDiagnosticsEnabled(),
       monitors: runner.getMonitorConfig(),
+      ...(worldOverrides ? { worldOverrides } : {}),
     },
     build: getCurrentBuildInfo(),
     runtime: detectRuntimeExtras(meta.runtime),
@@ -346,6 +350,7 @@ interface CompactUrlPayload {
   st: number;
   fs: number | null;
   p?: Record<string, ParameterValue>;
+  wo?: WorldSolverOverrides;
   d?: boolean;
   m?: PartialAnomalyMonitorConfig;
   a?: StepInputAction[];
@@ -382,6 +387,10 @@ export function encodeCompactReproUrlToken(report: ReproReportV1): {
     fs: report.failureStep,
     ...(Object.keys(report.settings.params).length > 0
       ? { p: report.settings.params }
+      : {}),
+    ...(report.settings.worldOverrides &&
+    Object.keys(report.settings.worldOverrides).length > 0
+      ? { wo: report.settings.worldOverrides }
       : {}),
     ...(report.settings.diagnosticsEnabled ? { d: true } : {}),
     ...(report.actions.length > 0 ? { a: report.actions } : {}),
@@ -499,11 +508,12 @@ export function decodeCompactReproUrlToken(
     settings: {
       params: isObject(c.p) ? (c.p as Record<string, ParameterValue>) : {},
       gravity: [0, -9.81, 0],
-      hasKrb: true,
-      velocityIterations: 10,
-      positionIterations: 4,
+      hasKrb: c.wo?.hasKrb !== undefined ? Boolean(c.wo.hasKrb) : true,
+      velocityIterations: c.wo?.velocityIterations ?? 10,
+      positionIterations: c.wo?.positionIterations ?? 4,
       diagnosticsEnabled: Boolean(c.d),
       ...(c.m ? { monitors: c.m } : {}),
+      ...(c.wo && isObject(c.wo) ? { worldOverrides: c.wo } : {}),
     },
     build: {
       packageVersion: "compact-url",
@@ -602,6 +612,7 @@ export function verifyReproduction(
     actions: report.actions,
     enableDiagnostics: report.settings.diagnosticsEnabled,
     monitorOverrides: report.settings.monitors,
+    worldOverrides: report.settings.worldOverrides,
     pauseOnFirstFailure: hadReportedFailure,
     historyCapacity: opts.historyCapacity ?? 0,
     captureEvents: opts.captureEvents ?? false,

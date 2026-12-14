@@ -36,6 +36,7 @@ HEADERS = $(wildcard $(INCLUDE_DIR)/*.h) $(wildcard $(SRC_DIR)/world/fluids/*.h)
 # Outputs
 OUTPUT_JS_MT = $(BUILD_DIR)/$(TARGET)-mt.js
 OUTPUT_JS_ST = $(BUILD_DIR)/$(TARGET)-st.js
+OUTPUT_JS_SCALAR = $(BUILD_DIR)/$(TARGET)-scalar.js
 
 # Research ablation toggle (default: KRB enabled)
 ifeq ($(GEARBOX_DISABLE_KRB),1)
@@ -44,7 +45,9 @@ endif
 
 # Compiler flags
 STD_FLAGS = -std=c++17
-COMMON_WASM_FLAGS = $(STD_FLAGS) -O3 -msimd128 -s WASM=1 --bind -s MODULARIZE=1 -s EXPORT_ES6=1 -s ENVIRONMENT='web,worker' -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR)
+COMMON_WASM_BASE_FLAGS = $(STD_FLAGS) -O3 -s WASM=1 --bind -s MODULARIZE=1 -s EXPORT_ES6=1 -s ENVIRONMENT='web,worker' -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR)
+COMMON_WASM_FLAGS = $(COMMON_WASM_BASE_FLAGS) -msimd128
+SCALAR_WASM_FLAGS = $(COMMON_WASM_BASE_FLAGS) -DHWY_COMPILE_ONLY_EMU128
 MT_FLAGS = -flto -pthread -s PTHREAD_POOL_SIZE=4 -s ALLOW_MEMORY_GROWTH=1 -s MAXIMUM_MEMORY=536870912 -s EXPORTED_RUNTIME_METHODS=HEAP8 -DGEARBOX_MT
 # HEAP8 is reassigned on the module each time the heap grows (emscripten updateMemoryViews).
 ST_FLAGS = -s ALLOW_MEMORY_GROWTH=1 -s MAXIMUM_MEMORY=536870912 -s EXPORTED_RUNTIME_METHODS=HEAP8
@@ -64,6 +67,12 @@ $(OUTPUT_JS_MT): $(SRC) $(HEADERS)
 $(OUTPUT_JS_ST): $(SRC) $(HEADERS)
 	mkdir -p $(BUILD_DIR)
 	$(EMCC) $(COMMON_WASM_FLAGS) $(KRB_FLAGS) $(ST_FLAGS) $(SRC) -o $(OUTPUT_JS_ST)
+
+wasm-scalar: $(OUTPUT_JS_SCALAR)
+
+$(OUTPUT_JS_SCALAR): $(SRC) $(HEADERS)
+	mkdir -p $(BUILD_DIR)
+	$(EMCC) $(SCALAR_WASM_FLAGS) $(KRB_FLAGS) $(ST_FLAGS) $(SRC) -o $(OUTPUT_JS_SCALAR)
 
 test: $(TEST_TARGET)
 
@@ -86,4 +95,4 @@ $(BENCH_TARGET): $(NATIVE_SRC) $(BENCH_SRC) $(HEADERS)
 clean:
 	rm -rf $(BUILD_DIR) $(TEST_TARGET) $(TEST_TARGET_ST) $(BENCH_TARGET)
 
-.PHONY: all clean wasm test test-st benchmark
+.PHONY: all clean wasm wasm-scalar test test-st benchmark

@@ -9,6 +9,7 @@ const ROUTES = [
   { path: "/", route: "home" },
   { path: "/examples/", route: "examples" },
   { path: "/benchmarks/", route: "benchmarks" },
+  { path: "/compare/", route: "compare" },
   { path: "/docs/", route: "docs" },
 ];
 
@@ -146,7 +147,13 @@ function assertPhase4BuildIsolation(distSiteDir) {
     `Expected lazy Jolt chunk under dist/site/assets/chunks/, found: ${chunkFiles.join(", ")}`,
   );
 
-  for (const entry of ["home.js", "examples.js", "docs.js"]) {
+  for (const entry of [
+    "home.js",
+    "examples.js",
+    "docs.js",
+    "compare.js",
+    "compare-runtime.js",
+  ]) {
     const content = fs.readFileSync(
       path.join(distSiteDir, "assets", entry),
       "utf8",
@@ -159,6 +166,44 @@ function assertPhase4BuildIsolation(distSiteDir) {
   }
 }
 
+function assertPhase5BuildArtifacts(distSiteDir) {
+  for (const rel of [
+    "compare/index.html",
+    "compare/runtime-host.html",
+    "baselines/manifest.json",
+    "gearbox3d-scalar.js",
+    "assets/compare.js",
+    "assets/compare-runtime.js",
+  ]) {
+    const abs = path.join(distSiteDir, rel);
+    assert.ok(fs.existsSync(abs), `Expected Phase 5 build artifact dist/site/${rel}`);
+  }
+
+  const hostHtml = fs.readFileSync(
+    path.join(distSiteDir, "compare/runtime-host.html"),
+    "utf8",
+  );
+  assert.equal(
+    /(?:src|href)=["']\//.test(hostHtml),
+    false,
+    "compare/runtime-host.html must not contain root-relative URLs",
+  );
+
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(distSiteDir, "baselines/manifest.json"), "utf8"),
+  );
+  assert.ok(Array.isArray(manifest.entries) && manifest.entries.length >= 3);
+  const simdEntry = manifest.entries.find((e) => e.id === "current-simd");
+  const scalarEntry = manifest.entries.find((e) => e.id === "current-scalar");
+  assert.ok(simdEntry?.available, "Expected current-simd entry available in baselines/manifest.json");
+  assert.ok(scalarEntry?.available, "Expected current-scalar entry available in baselines/manifest.json");
+  assert.notEqual(
+    simdEntry.wasmSha256,
+    scalarEntry.wasmSha256,
+    "Expected distinct SIMD and Scalar WASM SHA-256 hashes in baselines/manifest.json",
+  );
+}
+
 module.exports = {
   BASE_ORIGIN,
   BASE_PATH,
@@ -168,4 +213,5 @@ module.exports = {
   attachErrorCollectors,
   assertCssBundleIntegrity,
   assertPhase4BuildIsolation,
+  assertPhase5BuildArtifacts,
 };

@@ -71,7 +71,7 @@ async function runRouteSmokeChecks({ browser, origin, basePath }) {
       await homePage.close();
     }
 
-    // Verify remaining 3 routes (Examples, Benchmarks, Docs) at both 1440px and 390px
+    // Verify remaining 4 routes (Examples, Benchmarks, Compare, Docs) at both 1440px and 390px
     for (const { path: routePath, route } of ROUTES.slice(1)) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       try {
@@ -89,6 +89,13 @@ async function runRouteSmokeChecks({ browser, origin, basePath }) {
           await page.waitForFunction(
             () => (document.querySelectorAll("#bench-cap-body tr").length || 0) >= 15,
           );
+        } else if (route === "compare") {
+          await page.waitForFunction(
+            () =>
+              Boolean(window.__gearboxCompareTest) &&
+              window.__gearboxCompareTest.getState().ready === true,
+            { timeout: 25000 },
+          );
         }
 
         assert.equal(
@@ -99,10 +106,10 @@ async function runRouteSmokeChecks({ browser, origin, basePath }) {
           "page",
         );
 
-        // Zero root-relative URLs in links/scripts/images
+        // Zero root-relative URLs in links/scripts/images/iframes
         const rootRelUrls = await page.evaluate(() => {
           const bad = [];
-          for (const el of document.querySelectorAll("a[href], link[href], script[src], img[src]")) {
+          for (const el of document.querySelectorAll("a[href], link[href], script[src], img[src], iframe[src]")) {
             const attr = el.getAttribute("href") || el.getAttribute("src") || "";
             if (attr.startsWith("/")) bad.push(attr);
           }

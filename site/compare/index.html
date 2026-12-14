@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="gearbox-site-root" content=".." />
+    <title>Compare Builds — Gearbox3D</title>
+    <meta
+      name="description"
+      content="Isolated dual-runtime Gearbox3D build comparison workbench and automated CI sweep report inspector."
+    />
+    <link rel="icon" href="../mark.svg" />
+    <link rel="stylesheet" href="../style.css" />
+    <script type="module" src="../assets/compare.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 0a12 12 0 0 0-3.8 23.4c.6.1.8-.26.8-.58v-2.25c-3.34.73-4-1.42-4-1.42-.55-1.38-1.34-1.75-1.34-1.75-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .1-.78.41-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.13-.31-.54-1.53.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.65.24 2.87.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.63-5.49 5.93.43.37.82 1.1.82 2.22v3.31c0 .32.2.69.82.58A12 12 0 0 0 12 0"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap">
+        <a class="brand" data-home-link href="../"
+          ><img src="../mark.svg" width="33" alt="" />Gearbox3D</a
+        >
+        <nav aria-label="Primary">
+          <a data-route="home" href="../">Home</a>
+          <a data-route="examples" href="../examples/">Examples</a>
+          <a data-route="benchmarks" href="../benchmarks/">Benchmarks</a>
+          <a data-route="compare" href="../compare/" aria-current="page">Compare</a>
+          <a data-route="docs" href="../docs/">Docs</a>
+        </nav>
+        <a class="git" href="https://github.com/JSideris/Gearbox3D"
+          ><svg><use href="#github" /></svg>GitHub <span>↗</span></a
+        >
+      </div>
+    </header>
+
+    <main class="wrap page-main cmp-page-main">
+      <div class="page-head">
+        <div>
+          <div class="label">Dual-Runtime Regression Workbench</div>
+          <h1 class="page-title">Isolated Build Comparison &amp; Automated Sweeps</h1>
+          <p>
+            Run Baseline and Candidate builds in completely isolated same-origin
+            <code>&lt;iframe&gt;</code> WASM heaps with lockstep action dispatch,
+            divergence vs. invariant classification, and direct sweep-to-failure
+            reproduction.
+          </p>
+        </div>
+      </div>
+
+      <!-- Build & Runtime Capability Strip -->
+      <section class="panel-block cmp-config-panel" aria-label="Comparison configuration">
+        <div class="cmp-control-row">
+          <label class="field">
+            <span>Comparison Mode</span>
+            <select id="cmp-build-mode">
+              <option value="krb-ablation" selected>KRB On vs Off (Same Binary)</option>
+              <option value="simd-vs-scalar">SIMD128 vs Scalar (HWY_EMU128)</option>
+              <option value="release-vs-current">Release Baseline vs Current</option>
+              <option value="local-experiment">Current vs Local .js Bundle</option>
+              <option value="thread-count">Thread Count (ST vs MT)</option>
+              <option value="timestep-sweep">Timestep Sweep (Aligned Time)</option>
+              <option value="iteration-sweep">Iteration Sweep (Solver Budget)</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Scenario</span>
+            <select id="cmp-build-scene"></select>
+          </label>
+
+          <label class="field">
+            <span>Preset</span>
+            <select id="cmp-build-preset"></select>
+          </label>
+
+          <label class="field field-small">
+            <span>Seed</span>
+            <input id="cmp-build-seed" type="number" min="0" step="1" value="1" />
+          </label>
+
+          <label class="field field-small">
+            <span>Target Steps</span>
+            <input id="cmp-build-steps" type="number" min="1" max="5000" step="10" value="450" />
+          </label>
+        </div>
+
+        <div class="cmp-control-row cmp-builds-row">
+          <label class="field">
+            <span>Baseline Build</span>
+            <select id="cmp-baseline-build"></select>
+          </label>
+          <label class="pill-btn btn-xs cmp-file-btn">
+            Upload Baseline .js
+            <input type="file" id="cmp-baseline-file" accept=".js,text/javascript" hidden />
+          </label>
+
+          <label class="field">
+            <span>Candidate Build</span>
+            <select id="cmp-candidate-build"></select>
+          </label>
+          <label class="pill-btn btn-xs cmp-file-btn">
+            Upload Candidate .js
+            <input type="file" id="cmp-candidate-file" accept=".js,text/javascript" hidden />
+          </label>
+
+          <div class="cmp-mode-knobs" id="cmp-mode-knobs">
+            <label class="field field-xs" data-knob="krb">
+              <span>Cand KRB</span>
+              <select id="cmp-cand-krb">
+                <option value="false" selected>OFF</option>
+                <option value="true">ON</option>
+              </select>
+            </label>
+            <label class="field field-xs" data-knob="iters">
+              <span>Cand Vel</span>
+              <input id="cmp-cand-vel" type="number" min="1" max="60" value="4" />
+            </label>
+            <label class="field field-xs" data-knob="iters">
+              <span>Cand Pos</span>
+              <input id="cmp-cand-pos" type="number" min="0" max="40" value="2" />
+            </label>
+            <label class="field field-xs" data-knob="dt">
+              <span>Cand dt (s)</span>
+              <input id="cmp-cand-dt" type="number" min="0.002" max="0.1" step="0.001" value="0.03333" />
+            </label>
+            <label class="field field-xs" data-knob="mode">
+              <span>Cand Mode</span>
+              <select id="cmp-cand-mode">
+                <option value="st" selected>ST</option>
+                <option value="mt">MT (4t)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="playback-group">
+            <button type="button" class="pill-btn pill-primary" id="cmp-apply-config">
+              Load &amp; Compare
+            </button>
+            <button type="button" class="pill-btn" id="cmp-run-ladder" hidden>
+              Run Iteration Ladder
+            </button>
+          </div>
+        </div>
+
+        <div id="cmp-build-badges" class="badge-row cmp-badges-strip" aria-live="polite">
+          <span class="badge">Initializing isolated runtimes…</span>
+        </div>
+      </section>
+
+      <!-- Verdict & Divergence Classification Banner -->
+      <section
+        id="cmp-verdict-banner"
+        class="cmp-verdict-banner"
+        data-classification="identical"
+        aria-live="polite"
+      >
+        <div class="cmp-verdict-main">
+          <div class="cmp-verdict-head">
+            <span class="cmp-verdict-pill" id="cmp-verdict-pill">INITIALIZING</span>
+            <strong id="cmp-verdict-title">Preparing isolated Baseline &amp; Candidate runtimes…</strong>
+          </div>
+          <p id="cmp-verdict-detail" class="cmp-verdict-detail"></p>
+        </div>
+        <div class="cmp-verdict-actions">
+          <button type="button" class="pill-btn btn-xs" id="cmp-export-repro">
+            Export Candidate Repro JSON
+          </button>
+          <button type="button" class="pill-btn btn-xs" id="cmp-copy-url">
+            Copy Compare URL
+          </button>
+        </div>
+      </section>
+
+      <!-- Playback, View Mode, Shared Actions & Scrubber Bar -->
+      <section class="panel-block cmp-playback-panel" aria-label="Playback and viewport controls">
+        <div class="cmp-toolbar-row">
+          <div class="mode-tabs" role="group" aria-label="Comparison view mode">
+            <button type="button" id="cmp-view-split" aria-pressed="true">
+              Split View
+            </button>
+            <button type="button" id="cmp-view-ghost" aria-pressed="false">
+              Ghost Overlay
+            </button>
+          </div>
+
+          <label class="field field-inline-select">
+            <span>Camera</span>
+            <select id="cmp-build-camera" aria-label="Shared camera preset"></select>
+          </label>
+
+          <div class="playback-group" role="group" aria-label="Lockstep playback">
+            <button type="button" class="pill-btn pill-primary" id="cmp-build-play" aria-pressed="false">
+              Play
+            </button>
+            <button type="button" class="pill-btn" id="cmp-build-step1">+1</button>
+            <button type="button" class="pill-btn" id="cmp-build-step10">+10</button>
+            <button type="button" class="pill-btn" id="cmp-build-step100">+100</button>
+            <button type="button" class="pill-btn" id="cmp-build-reset">Reset</button>
+            <button
+              type="button"
+              class="pill-btn cmp-jump-btn"
+              id="cmp-jump-first-fail"
+              disabled
+            >
+              Jump to First Failed Invariant
+            </button>
+          </div>
+        </div>
+
+        <div class="cmp-toolbar-row cmp-scrubber-row">
+          <label class="cmp-scrubber-label" for="cmp-build-scrubber">
+            Step Scrubber <span class="mono" id="cmp-step-readout">0 / 0</span>
+          </label>
+          <input
+            type="range"
+            id="cmp-build-scrubber"
+            min="0"
+            max="0"
+            value="0"
+            aria-label="Scrub recorded comparison steps"
+          />
+          <div class="cmp-shared-actions" role="group" aria-label="Shared action injection">
+            <button
+              type="button"
+              class="pill-btn btn-xs"
+              id="cmp-action-impulse"
+              title="Apply identical lateral impulse to first dynamic body on both Baseline and Candidate"
+            >
+              + Shared Impulse
+            </button>
+            <button
+              type="button"
+              class="pill-btn btn-xs"
+              id="cmp-action-gravity"
+              title="Toggle gravity disturbance identically on both Baseline and Candidate"
+            >
+              Toggle Shared Gravity
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dual 3D Viewport Stage -->
+      <section class="cmp-stage-section" aria-label="Dual build 3D viewer">
+        <div id="cmp-viewer-grid" class="cmp-viewer-grid" data-view-mode="split"></div>
+      </section>
+
+      <!-- Iteration Ladder Results (shown when Run Iteration Ladder is used) -->
+      <section id="cmp-ladder-card" class="panel-block" hidden>
+        <h2>Iteration Sweep Ladder</h2>
+        <div class="table-wrap">
+          <table class="bench-table" id="cmp-ladder-table">
+            <thead>
+              <tr>
+                <th>Solver Budget</th>
+                <th>Classification</th>
+                <th>Candidate Pass</th>
+                <th>First Fail Step</th>
+                <th>Peak Δ Pos (m)</th>
+                <th>Peak Δ Metric</th>
+                <th>Mean Step (ms)</th>
+              </tr>
+            </thead>
+            <tbody id="cmp-ladder-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Difference Plots Card -->
+      <section class="panel-block" aria-label="Difference plots">
+        <div class="cmp-card-head">
+          <h2>Trajectory &amp; Metric Difference Plots</h2>
+          <span class="mono-dim" id="cmp-diff-note">
+            Amber line = first divergence · Red line = first failed invariant
+          </span>
+        </div>
+        <div id="cmp-diff-charts"></div>
+      </section>
+
+      <!-- Automated Sweep Report Loader & In-Browser Runner -->
+      <section id="cmp-sweep-panel" class="panel-block" aria-label="Automated sweep report">
+        <div class="cmp-card-head">
+          <h2>Automated Sweep Report &amp; Failure Triage</h2>
+          <div id="cmp-sweep-summary" class="badge-row">
+            <span class="badge">No sweep loaded</span>
+          </div>
+        </div>
+
+        <div class="cmp-sweep-controls">
+          <div class="cmp-sweep-box">
+            <h3>Load SweepReportV1 JSON</h3>
+            <textarea
+              id="cmp-sweep-text"
+              rows="3"
+              placeholder="Paste a SweepReportV1 JSON report generated by `node site/run-sweep.mjs --out ...`"
+              aria-label="Paste SweepReportV1 JSON"
+            ></textarea>
+            <div class="cmp-sweep-btn-row">
+              <label class="pill-btn btn-xs cmp-file-btn">
+                Upload .json
+                <input type="file" id="cmp-sweep-file" accept=".json,application/json" hidden />
+              </label>
+              <button type="button" class="pill-btn btn-xs pill-primary" id="cmp-sweep-load">
+                Load Sweep Report
+              </button>
+              <span id="cmp-sweep-error" class="ex-import-error" role="alert" hidden></span>
+            </div>
+          </div>
+
+          <div class="cmp-sweep-box">
+            <h3>Run Interactive Browser Sweep</h3>
+            <div class="cmp-control-row">
+              <label class="field">
+                <span>Tag Filter</span>
+                <select id="cmp-sweep-tag"></select>
+              </label>
+              <label class="field">
+                <span>Presets</span>
+                <select id="cmp-sweep-presets">
+                  <option value="reference" selected>Reference Only</option>
+                  <option value="all">All Presets</option>
+                </select>
+              </label>
+              <label class="field field-small">
+                <span>Seeds</span>
+                <input id="cmp-sweep-seeds" type="text" value="1" placeholder="1,2" />
+              </label>
+            </div>
+            <div class="cmp-sweep-btn-row">
+              <button type="button" class="pill-btn btn-xs pill-primary" id="cmp-sweep-run">
+                Run Browser Sweep
+              </button>
+              <span id="cmp-sweep-progress" class="mono-dim"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="bench-table" id="cmp-sweep-table">
+            <thead>
+              <tr>
+                <th>Case</th>
+                <th>Status</th>
+                <th>Classification</th>
+                <th>First Fail</th>
+                <th>Max Δ Pos (m)</th>
+                <th>Failed Checks</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="cmp-sweep-tbody">
+              <tr>
+                <td colspan="7" class="mono-dim">
+                  Load a SweepReportV1 JSON or run an interactive sweep above to jump directly into failed invariants.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <a class="brand" data-home-link href="../"
+        ><img width="26" src="../mark.svg" alt="" />Gearbox3D</a
+      ><a href="https://gearbox2d.com/">Gearbox2D ↗</a
+      ><a href="#top">Back to top ↑</a>
+    </footer>
+  </body>
+</html>

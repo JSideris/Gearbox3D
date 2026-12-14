@@ -28,11 +28,14 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix site
       - run: npm run build:cpp
+      - run: npm run build:cpp:scalar
       - run: npm run build:ts
       - run: npm run build:standalone
       - run: npm run typecheck:site
       - run: npm run build:site
       - run: npm run test:site:unit
+      - name: Run automated reference scenario sweep
+        run: npm run sweep:site -- --presets reference --out dist/sweep-report.json --md dist/sweep-report.md
       - name: Test the project path on desktop and mobile
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" playwright@1.56.1
@@ -44,8 +47,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: website-screenshots
-          path: dist/preview-*.png
+          name: website-screenshots-and-sweeps
+          path: |
+            dist/preview-*.png
+            dist/sweep-report.json
+            dist/sweep-report.md
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         with:
