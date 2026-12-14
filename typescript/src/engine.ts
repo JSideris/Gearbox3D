@@ -78,7 +78,36 @@ export class Gearbox3D {
           .default;
       }
 
-      const Module = (await gearboxModule(options)) as WasmModule;
+      // Emscripten ENVIRONMENT=web,worker builds ignore Module.wasmBinary and
+      // only honor instantiateWasm (or HTTP fetch). Bridge wasmBinary here so
+      // Node docs checks and the standalone CDN inlined-bytes path both work.
+      const moduleOptions: {
+        wasmBinary?: Uint8Array;
+        instantiateWasm?: any;
+        [key: string]: unknown;
+      } = { ...options };
+      if (moduleOptions.wasmBinary && !moduleOptions.instantiateWasm) {
+        const binary = moduleOptions.wasmBinary;
+        delete moduleOptions.wasmBinary;
+        moduleOptions.instantiateWasm = (
+          imports: WebAssembly.Imports,
+          done: (instance: WebAssembly.Instance) => void,
+        ) => {
+          WebAssembly.instantiate(binary, imports).then((result) => {
+            const instantiated = result as
+              | WebAssembly.Instance
+              | WebAssembly.WebAssemblyInstantiatedSource;
+            done(
+              "instance" in instantiated
+                ? instantiated.instance
+                : instantiated,
+            );
+          });
+          return {};
+        };
+      }
+
+      const Module = (await gearboxModule(moduleOptions)) as WasmModule;
       this._module = Module;
       this._worldC = Module.World;
       this.isInitialized = true;
