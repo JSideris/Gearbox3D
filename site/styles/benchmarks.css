@@ -362,6 +362,31 @@
   line-height: 1.35;
 }
 
+.studies-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.studies-summary-bar h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.studies-summary-bar p {
+  margin: 0;
+  color: #475569;
+  font-size: 14px;
+  max-width: 68ch;
+}
+
+.studies-table-wrap {
+  margin-top: 14px;
+}
+
 @media (max-width: 720px) {
   .bench-control-row {
     flex-direction: column;

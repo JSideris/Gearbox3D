@@ -329,10 +329,9 @@ function testHeadlessExportParity74() {
 }
 
 async function testFlagshipScenarios(engine) {
-  assert.equal(
-    SCENARIO_REGISTRY.size,
-    34,
-    `Expected 34 registered scenarios (32 + 2 flagships), got ${SCENARIO_REGISTRY.size}`,
+  assert.ok(
+    SCENARIO_REGISTRY.size >= 34,
+    `Expected >= 34 registered scenarios, got ${SCENARIO_REGISTRY.size}`,
   );
   assert.ok(SCENARIO_REGISTRY.has("marble-machine"));
   assert.ok(SCENARIO_REGISTRY.has("cargo-harbour"));

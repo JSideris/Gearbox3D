@@ -3,6 +3,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { build, version: esbuildVersion } = require("esbuild");
 const { generateDocsArtifacts } = require("./scripts/generate-docs.cjs");
+const {
+  generateResearchAndReleasesArtifacts,
+} = require("./scripts/generate-research-and-releases.cjs");
 
 const siteDir = __dirname;
 const repoRoot = path.resolve(siteDir, "..");
@@ -52,7 +55,14 @@ for (const name of [
 }
 
 // Multi-route static HTML entrypoints (HTTP 200 under / and /Gearbox3D/)
-for (const route of ["examples", "benchmarks", "compare", "docs"]) {
+for (const route of [
+  "examples",
+  "benchmarks",
+  "compare",
+  "docs",
+  "research",
+  "releases",
+]) {
   copy(`${route}/index.html`, `${route}/index.html`);
 }
 copy("compare/runtime-host.html", "compare/runtime-host.html");
@@ -71,6 +81,7 @@ copyPackageLicense(
   "rapier-LICENSE.txt",
 );
 copyPackageLicense("node_modules/jolt-physics", "jolt-LICENSE.txt");
+copyPackageLicense("node_modules/cannon-es", "cannon-es-LICENSE.txt");
 
 function walkScenarioTsFiles(dir, baseDir, out) {
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
@@ -218,6 +229,11 @@ function computeBuildMetadata() {
         "jolt-physics",
         "jolt-physics/wasm-compat",
         "dist/jolt-physics.wasm-compat.js",
+      ),
+      "cannon-es": readThirdPartyEngineMeta(
+        "cannon-es",
+        "cannon-es",
+        "dist/cannon-es.js",
       ),
     },
   };
@@ -382,9 +398,11 @@ const nodeThirdPartyResolvePlugin = {
         "../../site/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs",
       "jolt-physics/wasm-compat":
         "../../site/node_modules/jolt-physics/dist/jolt-physics.wasm-compat.js",
+      "cannon-es":
+        "../../site/node_modules/cannon-es/dist/cannon-es.js",
     };
     build.onResolve(
-      { filter: /^(@dimforge\/rapier3d-compat|jolt-physics\/wasm-compat)$/ },
+      { filter: /^(@dimforge\/rapier3d-compat|jolt-physics\/wasm-compat|cannon-es)$/ },
       (args) => ({
         path: map[args.path],
         external: true,
@@ -421,6 +439,8 @@ async function runBuilds() {
       compare: "src/pages/compare.ts",
       "compare-runtime": "src/pages/compare-runtime.ts",
       docs: "src/pages/docs.ts",
+      research: "src/pages/research.ts",
+      releases: "src/pages/releases.ts",
     },
     outdir: assetsDir,
     format: "esm",
@@ -451,11 +471,37 @@ async function runBuilds() {
     ],
   });
 
+  // Dedicated Phase 7 Node studies bundle (keeps dist/site-node/headless.mjs at exact 74 exports)
+  await build({
+    absWorkingDir: siteDir,
+    entryPoints: ["src/studies/headless-studies-entry.ts"],
+    outfile: path.join(nodeOutDir, "studies.mjs"),
+    platform: "node",
+    format: "esm",
+    bundle: true,
+    sourcemap: true,
+    target: "node22",
+    plugins: [
+      scenarioSourcesPlugin,
+      buildMetadataPlugin,
+      nodeThirdPartyResolvePlugin,
+    ],
+  });
+
   // Generate compiled Markdown guides, TypeScript API reference, search index & llms.txt
   // Runs after dist/site-node/headless.mjs so SCENARIO_REGISTRY & BENCHMARK_WORKLOADS
   // are imported directly as the single source of truth.
   await generateDocsArtifacts({
     repoRoot,
+    outDir,
+    nodeOutDir,
+    metadata,
+  });
+
+  // Generate Phase 7 studies dataset copies, measured home findings, research articles & releases manifest
+  generateResearchAndReleasesArtifacts({
+    repoRoot,
+    siteDir,
     outDir,
     nodeOutDir,
     metadata,

@@ -1,4 +1,5 @@
 import { BUILD_METADATA } from "virtual:build-metadata";
+import { ENGINE_EVALUATIONS } from "../adapters/engine-evaluations.js";
 import {
   ADAPTER_DESCRIPTORS,
   ALL_ENGINE_CAPABILITIES,
@@ -22,13 +23,16 @@ import type {
   BenchmarkSuiteReportV1,
 } from "../benchmarks/types.js";
 import {
+  ALL_BENCHMARK_WORKLOADS,
   BENCHMARK_WORKLOADS,
+  EXTENDED_BENCHMARK_WORKLOADS,
   getBenchmarkWorkload,
 } from "../benchmarks/workloads/index.js";
 import type { BenchmarkCompareViewer } from "../renderer/benchmark-compare-viewer.js";
 import type { TrackedResourceCounts } from "../renderer/types.js";
 import type { CameraPreset } from "../scenarios/types.js";
 import { initSiteNavigation } from "../shell/navigation.js";
+import { StudiesViewController } from "./benchmarks/studies-view.js";
 
 function escapeHtml(text: string): string {
   return text
@@ -214,6 +218,7 @@ function drawSummaryChart(
     gearbox3d: "#0ea5e9",
     rapier3d: "#f59e0b",
     jolt: "#8b5cf6",
+    "cannon-es": "#10b981",
   };
 
   // Legend
@@ -307,8 +312,12 @@ function startBenchmarksPage(): void {
 
   const formalPanel = document.querySelector<HTMLElement>("#bench-formal-panel");
   const visualPanel = document.querySelector<HTMLElement>("#bench-visual-panel");
+  const studiesPanel = document.querySelector<HTMLElement>("#bench-studies-panel");
+  const studiesRoot = document.querySelector<HTMLElement>("#bench-studies-root");
+  const evalBody = document.querySelector<HTMLElement>("#bench-eval-body");
   const tabFormal = document.querySelector<HTMLButtonElement>("#bench-tab-formal");
   const tabVisual = document.querySelector<HTMLButtonElement>("#bench-tab-visual");
+  const tabStudies = document.querySelector<HTMLButtonElement>("#bench-tab-studies");
 
   const profileSel = document.querySelector<HTMLSelectElement>("#bench-profile");
   const modeSel = document.querySelector<HTMLSelectElement>("#bench-mode");
@@ -362,11 +371,13 @@ function startBenchmarksPage(): void {
     return;
   }
 
-  // Populate individual workloads into both selectors
+  // Populate individual workloads into both selectors (Core 12 + Extended 12)
   const optGroupPerf = document.createElement("optgroup");
-  optGroupPerf.label = "Individual Performance Workloads";
+  optGroupPerf.label = "Core Performance Workloads (6)";
   const optGroupFid = document.createElement("optgroup");
-  optGroupFid.label = "Individual Fidelity Workloads";
+  optGroupFid.label = "Core Fidelity Workloads (6)";
+  const optGroupExt = document.createElement("optgroup");
+  optGroupExt.label = "Extended Workloads (12)";
 
   for (const w of BENCHMARK_WORKLOADS) {
     const opt = document.createElement("option");
@@ -382,8 +393,22 @@ function startBenchmarksPage(): void {
       cmpWorkloadSel.appendChild(cOpt);
     }
   }
+  for (const w of EXTENDED_BENCHMARK_WORKLOADS) {
+    const opt = document.createElement("option");
+    opt.value = w.id;
+    opt.textContent = `${w.id} — ${w.title}`;
+    optGroupExt.appendChild(opt);
+
+    if (cmpWorkloadSel) {
+      const cOpt = document.createElement("option");
+      cOpt.value = w.id;
+      cOpt.textContent = `[ext · ${w.category}] ${w.title}`;
+      cmpWorkloadSel.appendChild(cOpt);
+    }
+  }
   workloadFilterSel.appendChild(optGroupPerf);
   workloadFilterSel.appendChild(optGroupFid);
+  workloadFilterSel.appendChild(optGroupExt);
   if (cmpWorkloadSel) cmpWorkloadSel.value = "elastic-sphere-bounce";
 
   if (buildMetaEl) {
@@ -414,7 +439,7 @@ function startBenchmarksPage(): void {
   }
   renderRuntimeStrip();
 
-  // Render 3-engine capability matrix synchronously (zero eager third-party WASM download)
+  // Render 4-engine capability matrix synchronously (zero eager third-party WASM download)
   capBody.innerHTML = ALL_ENGINE_CAPABILITIES.map((cap) => {
     const cells = ENGINE_IDS.map((eid) => {
       const rep = ADAPTER_DESCRIPTORS[eid].capabilities[cap];
@@ -427,6 +452,28 @@ function startBenchmarksPage(): void {
     }).join("");
     return `<tr><td><code>${escapeHtml(cap)}</code></td>${cells}</tr>`;
   }).join("");
+
+  // Render Candidate Engine Evaluation & Coverage-Gap Matrix
+  if (evalBody) {
+    evalBody.innerHTML = ENGINE_EVALUATIONS.map((ev) => {
+      const badgeCls =
+        ev.decision === "integrated"
+          ? "badge-pass"
+          : ev.decision === "evaluated-blocked-license"
+            ? "badge-fail"
+            : "badge-warn";
+      return `
+        <tr data-eval-engine="${escapeHtml(ev.id)}" data-eval-decision="${escapeHtml(ev.decision)}">
+          <td><strong>${escapeHtml(ev.name)}</strong><span class="cap-note-mini">${escapeHtml(ev.runtimeCategory)} (${escapeHtml(ev.payloadEstimate)})</span></td>
+          <td><code>${escapeHtml(ev.upstream)}</code></td>
+          <td>${escapeHtml(ev.license)}</td>
+          <td><span class="badge ${ev.redistributionSafe ? "badge-pass" : "badge-fail"}">${ev.redistributionSafe ? "Yes" : "No"}</span></td>
+          <td><span class="badge ${badgeCls}">${escapeHtml(ev.decisionLabel)}</span></td>
+          <td>${escapeHtml(ev.rationale)}</td>
+        </tr>
+      `;
+    }).join("");
+  }
 
   // Render translation spec tabs
   let activeTransEngine: EngineId = "gearbox3d";
@@ -492,31 +539,51 @@ function startBenchmarksPage(): void {
     if (cmpResetBtn) cmpResetBtn.disabled = true;
   }
 
-  function switchView(view: "formal" | "visual"): void {
-    if (view === "formal") {
-      // Never leave a live render loop running during formal timing!
+  let activeView: "formal" | "visual" | "studies" = "formal";
+  const studiesController = studiesRoot
+    ? new StudiesViewController(studiesRoot, {
+        onEnginesMutated: () => renderRuntimeStrip(),
+      })
+    : null;
+
+  function switchView(
+    view: "formal" | "visual" | "studies",
+    studyId?: string,
+  ): void {
+    activeView = view;
+    if (view !== "visual") {
+      // Never leave a live render loop running during formal timing or local study reruns!
       disposeCompareViewer();
-      if (formalPanel) formalPanel.hidden = false;
-      if (visualPanel) visualPanel.hidden = true;
-      tabFormal?.setAttribute("aria-pressed", "true");
-      tabVisual?.setAttribute("aria-pressed", "false");
-    } else {
-      if (formalPanel) formalPanel.hidden = true;
-      if (visualPanel) visualPanel.hidden = false;
-      tabFormal?.setAttribute("aria-pressed", "false");
-      tabVisual?.setAttribute("aria-pressed", "true");
+    }
+    if (formalPanel) formalPanel.hidden = view !== "formal";
+    if (visualPanel) visualPanel.hidden = view !== "visual";
+    if (studiesPanel) studiesPanel.hidden = view !== "studies";
+    tabFormal?.setAttribute("aria-pressed", String(view === "formal"));
+    tabVisual?.setAttribute("aria-pressed", String(view === "visual"));
+    tabStudies?.setAttribute("aria-pressed", String(view === "studies"));
+
+    if (view === "studies" && studiesController) {
+      studiesController.ensureLoaded(studyId).catch((err) => console.error(err));
     }
   }
 
   tabFormal?.addEventListener("click", () => switchView("formal"));
   tabVisual?.addEventListener("click", () => switchView("visual"));
+  tabStudies?.addEventListener("click", () => switchView("studies"));
 
-  // Apply additive deep-link query params (?workload=, ?profile=, ?view=)
+  // Apply additive deep-link query params (?workload=, ?profile=, ?view=, ?study=)
   const urlParams = new URLSearchParams(window.location.search);
   const requestedWorkload = urlParams.get("workload");
-  if (requestedWorkload && getBenchmarkWorkload(requestedWorkload)) {
+  if (
+    requestedWorkload &&
+    (requestedWorkload === "extended" ||
+      requestedWorkload === "all-24" ||
+      getBenchmarkWorkload(requestedWorkload))
+  ) {
     workloadFilterSel.value = requestedWorkload;
-    if (cmpWorkloadSel) cmpWorkloadSel.value = requestedWorkload;
+    if (cmpWorkloadSel && getBenchmarkWorkload(requestedWorkload)) {
+      cmpWorkloadSel.value = requestedWorkload;
+    }
   }
   const requestedProfile = urlParams.get("profile");
   if (
@@ -528,8 +595,13 @@ function startBenchmarksPage(): void {
     if (cmpProfileSel) cmpProfileSel.value = requestedProfile;
   }
   const requestedView = urlParams.get("view");
-  if (requestedView === "formal" || requestedView === "visual") {
-    switchView(requestedView);
+  const requestedStudy = urlParams.get("study") ?? undefined;
+  if (
+    requestedView === "formal" ||
+    requestedView === "visual" ||
+    requestedView === "studies"
+  ) {
+    switchView(requestedView, requestedStudy);
   }
 
   function renderResultsTable(report: BenchmarkSuiteReportV1): void {
@@ -641,6 +713,12 @@ function startBenchmarksPage(): void {
 
   function resolveWorkloadFilter(filterVal: string): string[] {
     if (filterVal === "all") return BENCHMARK_WORKLOADS.map((w) => w.id);
+    if (filterVal === "extended") {
+      return EXTENDED_BENCHMARK_WORKLOADS.map((w) => w.id);
+    }
+    if (filterVal === "all-24") {
+      return ALL_BENCHMARK_WORKLOADS.map((w) => w.id);
+    }
     if (filterVal === "performance") {
       return BENCHMARK_WORKLOADS.filter((w) => w.category === "performance").map(
         (w) => w.id,
@@ -885,6 +963,33 @@ function startBenchmarksPage(): void {
       activeAbort?.abort();
       disposeCompareViewer();
       disposeAllAdapters();
+    },
+    openStudies: async (studyId?: string) => {
+      switchView("studies", studyId);
+      if (studiesController) {
+        await studiesController.ensureLoaded(studyId);
+      }
+    },
+    getStudiesState: () => {
+      const s = studiesController?.getState() ?? {
+        datasetLoaded: false,
+        activeStudyId: "",
+        studyCount: 0,
+        hasLocalOverlay: false,
+      };
+      return {
+        activeView,
+        ...s,
+        evaluationCount: ENGINE_EVALUATIONS.length,
+      };
+    },
+    rerunStudyLocally: async (
+      studyId: string,
+      opts?: { engines?: EngineId[]; quick?: boolean; trials?: number },
+    ) => {
+      switchView("studies", studyId);
+      if (!studiesController) return null;
+      return studiesController.rerunLocally(studyId, opts);
     },
   };
 

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="gearbox-site-root" content=".." />
+    <title>Research — Gearbox3D</title>
+    <meta
+      name="description"
+      content="Technical research notes on Gearbox3D's 3D KRB energy conservation, compound inertia tensors, persistent contact manifolds, interleaved PGS springs, fluid dynamics, and WASM SIMD128 scaling."
+    />
+    <link rel="icon" href="../mark.svg" />
+    <link rel="stylesheet" href="../style.css" />
+    <script type="module" src="../assets/research.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 0a12 12 0 0 0-3.8 23.4c.6.1.8-.26.8-.58v-2.25c-3.34.73-4-1.42-4-1.42-.55-1.38-1.34-1.75-1.34-1.75-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .1-.78.41-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.13-.31-.54-1.53.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.65.24 2.87.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.63-5.49 5.93.43.37.82 1.1.82 2.22v3.31c0 .32.2.69.82.58A12 12 0 0 0 12 0"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap">
+        <a class="brand" data-home-link href="../"
+          ><img src="../mark.svg" width="33" alt="" />Gearbox3D</a
+        >
+        <nav aria-label="Primary">
+          <a data-route="home" href="../">Home</a>
+          <a data-route="examples" href="../examples/">Examples</a>
+          <a data-route="benchmarks" href="../benchmarks/">Benchmarks</a>
+          <a data-route="compare" href="../compare/">Compare</a>
+          <a data-route="docs" href="../docs/">Docs</a>
+          <a data-route="research" href="../research/" aria-current="page"
+            >Research</a
+          >
+          <a data-route="releases" href="../releases/">Releases</a>
+        </nav>
+        <a class="git" href="https://github.com/JSideris/Gearbox3D"
+          ><svg><use href="#github" /></svg>GitHub <span>↗</span></a
+        >
+      </div>
+    </header>
+
+    <main class="wrap page-main rr-page-main">
+      <div class="page-head">
+        <div>
+          <div class="label">Technical Research Portal</div>
+          <h1 class="page-title">Solver Design, Physics &amp; Scaling Notes</h1>
+          <p>
+            Six reproducible technical articles documenting Gearbox3D’s core
+            algorithms. Every numerical claim is resolved at build time from
+            compiled WASM study datasets and linked directly to data,
+            methodology, and runnable experiments.
+          </p>
+        </div>
+      </div>
+
+      <div class="rr-research-layout">
+        <aside class="rr-sidebar" aria-label="Research articles">
+          <div class="rr-sidebar-head">
+            <h2>Articles (6)</h2>
+            <a class="rr-inline-link" href="../benchmarks/?view=studies"
+              >Studies Dataset →</a
+            >
+          </div>
+          <nav id="research-nav-list" class="rr-article-list"></nav>
+        </aside>
+
+        <article id="research-article-panel" class="rr-article-panel" aria-live="polite">
+          <p class="rr-loading">Loading research articles…</p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="wrap">
+      <a class="brand" data-home-link href="../"
+        ><img width="26" src="../mark.svg" alt="" />Gearbox3D</a
+      ><a href="../benchmarks/?view=studies">Studies Dataset →</a
+      ><a href="#top">Back to top ↑</a>
+    </footer>
+  </body>
+</html>

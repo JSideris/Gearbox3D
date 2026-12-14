@@ -1,4 +1,11 @@
-export type SiteRoute = "home" | "examples" | "benchmarks" | "compare" | "docs";
+export type SiteRoute =
+  | "home"
+  | "examples"
+  | "benchmarks"
+  | "compare"
+  | "docs"
+  | "research"
+  | "releases";
 
 const ROUTE_PATHS: Record<SiteRoute, string> = {
   home: "",
@@ -6,6 +13,8 @@ const ROUTE_PATHS: Record<SiteRoute, string> = {
   benchmarks: "benchmarks/",
   compare: "compare/",
   docs: "docs/",
+  research: "research/",
+  releases: "releases/",
 };
 
 /**

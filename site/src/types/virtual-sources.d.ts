@@ -25,6 +25,7 @@ declare module "virtual:build-metadata" {
     engines: {
       rapier3d: ThirdPartyEngineBuildMeta;
       jolt: ThirdPartyEngineBuildMeta;
+      "cannon-es": ThirdPartyEngineBuildMeta;
     };
   }
 

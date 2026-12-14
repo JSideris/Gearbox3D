@@ -132,6 +132,20 @@ export interface GearboxBenchTestHook {
   };
   getVisualResourceCounts(): TrackedResourceCounts;
   dispose(): void;
+  // Additive Phase 7 Studies hooks
+  openStudies?(studyId?: string): Promise<void>;
+  getStudiesState?(): {
+    activeView: "formal" | "visual" | "studies";
+    datasetLoaded: boolean;
+    activeStudyId: string;
+    studyCount: number;
+    hasLocalOverlay: boolean;
+    evaluationCount: number;
+  };
+  rerunStudyLocally?(
+    studyId: string,
+    opts?: { engines?: EngineId[]; quick?: boolean; trials?: number },
+  ): Promise<unknown>;
 }
 
 export interface GearboxCompareTestHook {
@@ -202,6 +216,67 @@ export interface GearboxDocsTestHook {
   dispose(): void;
 }
 
+export interface GearboxHomeTestHook {
+  getFindingsAudit(): {
+    loaded: boolean;
+    count: number;
+    flagshipCount: number;
+    claims: Array<{
+      id: string;
+      metricPath: string;
+      observedValue: number;
+      formattedValue: string;
+      dataHref: string;
+      methodologyHref: string;
+      runnableHref: string;
+    }>;
+  };
+}
+
+export interface GearboxResearchTestHook {
+  getState(): {
+    ready: boolean;
+    articleCount: number;
+    activeArticleId: string;
+    activeClaimCount: number;
+  };
+  openArticle(id: string): void;
+  getClaimAudit(): Array<{
+    articleId: string;
+    id: string;
+    metricPath: string;
+    observedValue: number;
+    dataHref: string;
+    methodologyHref: string;
+    runnableHref: string;
+  }>;
+  dispose(): void;
+}
+
+export interface GearboxReleasesTestHook {
+  getState(): {
+    ready: boolean;
+    releaseCount: number;
+    latestVersion: string;
+    downloadCount: number;
+    comparisonCount: number;
+  };
+  getDownloads(): Array<{
+    id: string;
+    label: string;
+    href: string;
+    bytes: number;
+    sha256: string;
+    available: boolean;
+  }>;
+  getComparisonLinks(): Array<{
+    id: string;
+    label: string;
+    href: string;
+  }>;
+  dispose(): void;
+}
+
 declare global {
   interface Window {
     gearbox3d?: Gearbox3D;
@@ -210,5 +285,8 @@ declare global {
     __gearboxBenchTest?: GearboxBenchTestHook;
     __gearboxCompareTest?: GearboxCompareTestHook;
     __gearboxDocsTest?: GearboxDocsTestHook;
+    __gearboxHomeTest?: GearboxHomeTestHook;
+    __gearboxResearchTest?: GearboxResearchTestHook;
+    __gearboxReleasesTest?: GearboxReleasesTestHook;
   }
 }

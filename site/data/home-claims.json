@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "claims": [
+    {
+      "id": "home-freefall-2ms",
+      "label": "Separated Free-Fall @ 2 ms Budget",
+      "metricPath": "scalingById.scaling-free-fall.budgetsByEngine.gearbox3d.budget2ms.sustainableBodies",
+      "format": { "kind": "integer", "suffix": " bodies" },
+      "context": "Gearbox3D ST SIMD WASM (interpolated 2 ms frame budget, 3 trials, seed 1; vs Rapier 3D 1,863 and Cannon-es 1,287).",
+      "dataHref": "benchmarks/?view=studies&study=scaling-free-fall",
+      "methodologyHref": "research/?article=simd-soa-scaling#methodology",
+      "runnableHref": "benchmarks/?view=studies&study=scaling-free-fall"
+    },
+    {
+      "id": "home-freefall-4ms",
+      "label": "Separated Free-Fall @ 4 ms Budget",
+      "metricPath": "scalingById.scaling-free-fall.budgetsByEngine.gearbox3d.budget4ms.sustainableBodies",
+      "format": { "kind": "integer", "prefix": "≥ ", "suffix": " bodies" },
+      "context": "Gearbox3D ST SIMD WASM stays under 4 ms/step through the highest tested 8,000-body count (3.47 ms/step median, 19.1 MB heap).",
+      "dataHref": "data/studies/reference-dataset.json",
+      "methodologyHref": "research/?article=simd-soa-scaling#methodology",
+      "runnableHref": "benchmarks/?view=studies&study=scaling-free-fall"
+    },
+    {
+      "id": "home-dense-pile-2ms",
+      "label": "Active Dense Sphere Pile @ 2 ms",
+      "metricPath": "scalingById.scaling-dense-pile.budgetsByEngine.gearbox3d.budget2ms.sustainableBodies",
+      "format": { "kind": "integer", "prefix": "≥ ", "suffix": " bodies" },
+      "context": "Sustained dense contact pile passes all physical invariants at 1.15 ms/step for 750 dynamic spheres (3 trials, seed 1).",
+      "dataHref": "benchmarks/?view=studies&study=scaling-dense-pile",
+      "methodologyHref": "research/?article=persistent-contact-manifolds#methodology",
+      "runnableHref": "examples/?scene=dense-sphere-hopper&preset=reference&seed=1"
+    },
+    {
+      "id": "home-krb-gain",
+      "label": "KRB Peak Energy Gain (Oblique Bounce)",
+      "metricPath": "krbStudy.casesById.spinning-oblique-bounce.krbOnPeakGainPct",
+      "format": { "kind": "fixed", "decimals": 2, "suffix": "%" },
+      "context": "Same-binary ablation on spinning oblique box bounce: KRB ON holds peak energy gain within 3% tolerance while KRB OFF spikes to 19.32%.",
+      "dataHref": "benchmarks/?view=studies&study=krb-ablation",
+      "methodologyHref": "research/?article=krb-energy-conservation#methodology",
+      "runnableHref": "examples/?scene=spinning-oblique-bounce&preset=reference&seed=1"
+    },
+    {
+      "id": "home-heavy-stack-err",
+      "label": "10:1 Heavy-on-Light Penetration",
+      "metricPath": "accuracyById.accuracy-heavy-stack.bestPassingByEngine.gearbox3d.primaryError",
+      "format": { "kind": "fixed", "decimals": 3, "suffix": " m" },
+      "context": "Best passing Gearbox3D rung (8v/3p/1s) achieves 0.015 m penetration proxy at 0.014 ms/step; low-iteration failures are published alongside passes.",
+      "dataHref": "benchmarks/?view=studies&study=accuracy-heavy-stack",
+      "methodologyHref": "research/?article=persistent-contact-manifolds#methodology",
+      "runnableHref": "examples/?scene=heavy-on-light-stack&preset=reference&seed=1"
+    },
+    {
+      "id": "home-simd-speedup",
+      "label": "WASM SIMD128 vs Scalar Speedup",
+      "metricPath": "simdStudy.casesById.separated-free-fall.speedupRatio",
+      "format": { "kind": "fixed", "decimals": 2, "suffix": "×" },
+      "context": "Measured on 2,000 free-fall spheres (0.735 ms SIMD vs 0.837 ms scalar) with 0.000 m maximum position divergence.",
+      "dataHref": "benchmarks/?view=studies&study=simd-parity",
+      "methodologyHref": "research/?article=simd-soa-scaling#methodology",
+      "runnableHref": "compare/?baseline=current-simd&candidate=current-scalar&scene=seven-box-stack&preset=reference&seed=1"
+    }
+  ]
+}

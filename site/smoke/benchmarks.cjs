@@ -11,7 +11,7 @@ async function runBenchmarksChecks({ browser, origin, basePath }) {
     const eagerThirdParty = [];
     let suiteStarted = false;
     page.on("request", (req) => {
-      if (!suiteStarted && /rapier|jolt/i.test(req.url())) {
+      if (!suiteStarted && /rapier|jolt|cannon/i.test(req.url())) {
         eagerThirdParty.push(req.url());
       }
     });
@@ -36,12 +36,17 @@ async function runBenchmarksChecks({ browser, origin, basePath }) {
     }));
     assert.ok(capInfo.rows >= 15, `Expected >= 15 capability rows, got ${capInfo.rows}`);
     assert.equal(capInfo.workloads.length, 12);
-    assert.deepEqual(capInfo.engines, ["gearbox3d", "rapier3d", "jolt"]);
+    assert.deepEqual(capInfo.engines, ["gearbox3d", "rapier3d", "jolt", "cannon-es"]);
     assert.ok(capInfo.licenseHrefs.includes("../rapier-LICENSE.txt"));
     assert.ok(capInfo.licenseHrefs.includes("../jolt-LICENSE.txt"));
+    assert.ok(capInfo.licenseHrefs.includes("../cannon-es-LICENSE.txt"));
 
-    // Confirm both static license files resolve HTTP 200 under /Gearbox3D/
-    for (const lic of ["rapier-LICENSE.txt", "jolt-LICENSE.txt"]) {
+    // Confirm all static license files resolve HTTP 200 under /Gearbox3D/
+    for (const lic of [
+      "rapier-LICENSE.txt",
+      "jolt-LICENSE.txt",
+      "cannon-es-LICENSE.txt",
+    ]) {
       const licRes = await page.request.get(`${origin}${basePath}/${lic}`);
       assert.equal(licRes.status(), 200, `Expected HTTP 200 for /${lic}`);
     }

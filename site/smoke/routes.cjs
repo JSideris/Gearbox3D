@@ -10,7 +10,7 @@ async function runRouteSmokeChecks({ browser, origin, basePath }) {
       const homeErrors = attachErrorCollectors(homePage);
       const homeThirdPartyReqs = [];
       homePage.on("request", (req) => {
-        if (/rapier|jolt/i.test(req.url())) homeThirdPartyReqs.push(req.url());
+        if (/rapier|jolt|cannon/i.test(req.url())) homeThirdPartyReqs.push(req.url());
       });
       const homeRes = await homePage.goto(`${origin}${basePath}/`);
       assert.equal(homeRes.status(), 200);
@@ -78,7 +78,7 @@ async function runRouteSmokeChecks({ browser, origin, basePath }) {
         const errors = attachErrorCollectors(page);
         const thirdPartyReqs = [];
         page.on("request", (req) => {
-          if (/rapier|jolt/i.test(req.url())) thirdPartyReqs.push(req.url());
+          if (/rapier|jolt|cannon/i.test(req.url())) thirdPartyReqs.push(req.url());
         });
         const res = await page.goto(`${origin}${basePath}${routePath}`);
         assert.equal(res.status(), 200, `Expected 200 for ${routePath}`);
@@ -95,6 +95,18 @@ async function runRouteSmokeChecks({ browser, origin, basePath }) {
               Boolean(window.__gearboxCompareTest) &&
               window.__gearboxCompareTest.getState().ready === true,
             { timeout: 25000 },
+          );
+        } else if (route === "research") {
+          await page.waitForFunction(
+            () =>
+              Boolean(window.__gearboxResearchTest) &&
+              window.__gearboxResearchTest.getState().ready === true,
+          );
+        } else if (route === "releases") {
+          await page.waitForFunction(
+            () =>
+              Boolean(window.__gearboxReleasesTest) &&
+              window.__gearboxReleasesTest.getState().ready === true,
           );
         }
 

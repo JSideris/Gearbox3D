@@ -55,13 +55,16 @@ export const batchedSpatialQueries: BenchmarkWorkloadDefinition = {
     fov: 45,
   },
   timingBoundaryDescription:
-    "Timed strictly around executing 1,000 spatial queries (500 raycast + 250 AABB + 250 radius) after 1 BVH-build step. Gearbox3D uses native queryRadiusBatch + zero-copy queryAABB/raycast; Rapier 3D and Jolt WASM run per-query JS loops over native query APIs.",
+    "Timed strictly around executing 1,000 spatial queries (500 raycast + 250 AABB + 250 radius) after 1 BVH-build step. Gearbox3D uses native queryRadiusBatch + zero-copy queryAABB/raycast; Rapier 3D, Jolt WASM, and Cannon-es run per-query JS loops over their query APIs.",
   describeTimingBoundary(engineId: EngineId): string {
     if (engineId === "gearbox3d") {
       return "Timed strictly around 1,000 spatial queries after 1 BVH-build step: Gearbox3D native queryRadiusBatch (250 radius) + zero-copy queryAABB (250) + raycast (500).";
     }
     if (engineId === "rapier3d") {
       return "Timed strictly around 1,000 spatial queries after 1 BVH-build step: per-query JS loop over Rapier 3D native query APIs (500 castRayAndGetNormal + 250 collidersWithAabbIntersectingAabb + 250 intersectionsWithShape).";
+    }
+    if (engineId === "cannon-es") {
+      return "Timed strictly around 1,000 spatial queries after 1 broadphase-build step: per-query pure-JS loop over Cannon-es world.raycastClosest (500) + body AABB overlap scan (250) + primitive sphere overlap scan (250).";
     }
     return "Timed strictly around 1,000 spatial queries after 1 BVH-build step: per-query JS loop over Jolt WASM native NarrowPhaseQuery APIs (500 CastRay + 250 CollideShape box + 250 CollideShape sphere).";
   },

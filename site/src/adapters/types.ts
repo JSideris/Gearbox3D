@@ -1,6 +1,6 @@
 import type { EngineCapability } from "../scenarios/types.js";
 
-export type EngineId = "gearbox3d" | "rapier3d" | "jolt";
+export type EngineId = "gearbox3d" | "rapier3d" | "jolt" | "cannon-es";
 
 export type CombineRule = "average" | "min" | "multiply" | "max";
 

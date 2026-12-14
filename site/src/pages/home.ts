@@ -261,9 +261,100 @@ async function startPlayground(): Promise<void> {
   );
 }
 
+interface HomeFindingClaim {
+  id: string;
+  label: string;
+  metricPath: string;
+  observedValue: number;
+  formattedValue: string;
+  context: string;
+  dataHref: string;
+  methodologyHref: string;
+  runnableHref: string;
+}
+
+interface HomeFindingsArtifact {
+  schemaVersion: number;
+  datasetCreatedAt: string;
+  claims: HomeFindingClaim[];
+}
+
+let homeFindingsState: {
+  loaded: boolean;
+  claims: HomeFindingClaim[];
+} = {
+  loaded: false,
+  claims: [],
+};
+
+function escapeHtml(text: string): string {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function initMeasuredFindings(): Promise<void> {
+  const grid = document.querySelector<HTMLElement>("#home-findings-grid");
+  if (!grid) return;
+
+  try {
+    const res = await fetch(resolveSiteUrl("data/home-findings.json"));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = (await res.json()) as HomeFindingsArtifact;
+    const claims = Array.isArray(payload.claims) ? payload.claims : [];
+    homeFindingsState = { loaded: true, claims };
+
+    grid.innerHTML = claims
+      .map(
+        (claim) => `
+          <article class="finding-card" data-claim-id="${escapeHtml(claim.id)}">
+            <div class="finding-label">${escapeHtml(claim.label)}</div>
+            <div class="finding-value">${escapeHtml(claim.formattedValue)}</div>
+            <p class="finding-context">${escapeHtml(claim.context)}</p>
+            <div class="finding-links">
+              <a data-claim-link="data" href="${escapeHtml(resolveSiteUrl(claim.dataHref))}">Data</a>
+              <a data-claim-link="methodology" href="${escapeHtml(resolveSiteUrl(claim.methodologyHref))}">Methodology</a>
+              <a data-claim-link="runnable" href="${escapeHtml(resolveSiteUrl(claim.runnableHref))}">Run →</a>
+            </div>
+          </article>
+        `,
+      )
+      .join("");
+  } catch (err) {
+    console.error("Failed to load measured findings:", err);
+    grid.innerHTML =
+      '<p class="findings-loading">Measured findings dataset unavailable.</p>';
+  }
+}
+
+window.__gearboxHomeTest = {
+  getFindingsAudit() {
+    const flagshipCount = document.querySelectorAll(
+      "[data-flagship-launch]",
+    ).length;
+    return {
+      loaded: homeFindingsState.loaded,
+      count: homeFindingsState.claims.length,
+      flagshipCount,
+      claims: homeFindingsState.claims.map((c) => ({
+        id: c.id,
+        metricPath: c.metricPath,
+        observedValue: c.observedValue,
+        formattedValue: c.formattedValue,
+        dataHref: c.dataHref,
+        methodologyHref: c.methodologyHref,
+        runnableHref: c.runnableHref,
+      })),
+    };
+  },
+};
+
 initSiteNavigation("home");
 initCopyButtons();
 initQuickstartSwitcher();
+void initMeasuredFindings();
 
 startPlayground().catch((error) => {
   console.error(error);

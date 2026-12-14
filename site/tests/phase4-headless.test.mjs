@@ -42,7 +42,7 @@ try {
   // ==========================================================================
   // 1. Adapter Contract, Capability Matrix, Unsupported Errors & Teardown Safety
   // ==========================================================================
-  assert.deepEqual([...ENGINE_IDS], ["gearbox3d", "rapier3d", "jolt"]);
+  assert.deepEqual([...ENGINE_IDS], ["gearbox3d", "rapier3d", "jolt", "cannon-es"]);
   assert.equal(ALL_ENGINE_CAPABILITIES.length, 15);
 
   for (const eid of ENGINE_IDS) {
@@ -81,8 +81,8 @@ try {
       );
     }
 
-    // Unsupported calls on Rapier and Jolt MUST throw UnsupportedCapabilityError
-    if (eid === "rapier3d" || eid === "jolt") {
+    // Unsupported calls on Rapier, Jolt, and Cannon-es MUST throw UnsupportedCapabilityError
+    if (eid === "rapier3d" || eid === "jolt" || eid === "cannon-es") {
       assert.throws(
         () => adapter.createWorld({ hasKrb: true }),
         (err) =>
@@ -131,6 +131,24 @@ try {
               err instanceof UnsupportedCapabilityError &&
               err.adapterId === "rapier3d" &&
               err.capability === "joints-distance",
+          );
+        }
+        if (eid === "cannon-es") {
+          w.createBody({ id: 1, type: "fixed", shape: "sphere", position: [0, 5, 0], radius: 0.2 });
+          w.createBody({ id: 2, type: "dynamic", shape: "sphere", position: [0, 3, 0], radius: 0.2, mass: 1 });
+          assert.throws(
+            () => w.createJoint({ type: "gear", joint1Id: 1, joint2Id: 2 }),
+            (err) =>
+              err instanceof UnsupportedCapabilityError &&
+              err.adapterId === "cannon-es" &&
+              err.capability === "joints-gear",
+          );
+          assert.throws(
+            () => w.createJoint({ type: "slider", bodyAId: 1, bodyBId: 2, axis: [1, 0, 0] }),
+            (err) =>
+              err instanceof UnsupportedCapabilityError &&
+              err.adapterId === "cannon-es" &&
+              err.capability === "joints-slider",
           );
         }
       } finally {
@@ -368,7 +386,7 @@ try {
       "test-failed-validation",
       "test-failed-tolerance",
     ],
-    engines: ["gearbox3d", "rapier3d", "jolt"],
+    engines: ["gearbox3d", "rapier3d", "jolt", "cannon-es"],
     profile: "matched-workload",
     requestedMode: "st",
     trials: 1,
@@ -387,12 +405,17 @@ try {
   const buoyJl = controlReport.results.find(
     (r) => r.workloadId === "test-buoyancy-only" && r.engineId === "jolt",
   );
+  const buoyCe = controlReport.results.find(
+    (r) => r.workloadId === "test-buoyancy-only" && r.engineId === "cannon-es",
+  );
   assert.equal(buoyGb.status, "passed");
   assert.equal(buoyGb.rank, 1);
   assert.equal(buoyRp.status, "unsupported");
   assert.equal(buoyRp.rank, null);
   assert.equal(buoyJl.status, "unsupported");
   assert.equal(buoyJl.rank, null);
+  assert.equal(buoyCe.status, "unsupported");
+  assert.equal(buoyCe.rank, null);
 
   for (const eid of ENGINE_IDS) {
     const fv = controlReport.results.find(
@@ -418,12 +441,13 @@ try {
   assert.ok(parsedJson.build.wasmStSha256.length === 64);
   assert.ok(parsedJson.build.engines.rapier3d.bundleSha256.length === 64);
   assert.ok(parsedJson.build.engines.jolt.bundleSha256.length === 64);
+  assert.ok(parsedJson.build.engines["cannon-es"].bundleSha256.length === 64);
 
   const csvText = benchmarkReportToCsv(controlReport);
   const csvLines = csvText.trim().split("\n");
   assert.equal(csvLines[0], BENCHMARK_CSV_HEADERS.join(","));
-  // 9 results total (each has either 1 trial row or 1 trial_index=-1 row) + 1 header = 10 lines
-  assert.equal(csvLines.length, 10);
+  // 12 results total (3 workloads x 4 engines, each has either 1 trial row or 1 trial_index=-1 row) + 1 header = 13 lines
+  assert.equal(csvLines.length, 13);
   assert.ok(csvText.includes(",-1,-1,unsupported,"));
   assert.ok(csvText.includes(",-1,-1,failed-validation,"));
   assert.ok(csvText.includes(",failed-tolerance,"));
@@ -436,7 +460,7 @@ try {
   assert.equal(listRes.status, 0, `Expected --list exit 0, stderr=${listRes.stderr}`);
   const listJson = JSON.parse(listRes.stdout);
   assert.equal(listJson.workloads.length, 12);
-  assert.equal(listJson.engines.length, 3);
+  assert.equal(listJson.engines.length, 4);
 
   const helpRes = runCli(["--help"]);
   assert.equal(helpRes.status, 0);

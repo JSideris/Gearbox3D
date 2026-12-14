@@ -105,6 +105,20 @@ function validateSiteHref(href, contextLabel, ctx, failures) {
     return;
   }
 
+  if (pathOnly.includes("research") && params.has("article")) {
+    const artId = params.get("article") || "";
+    if (ctx.researchArticleIds && !ctx.researchArticleIds.has(artId)) {
+      failures.push(
+        `${contextLabel}: unknown research article "${artId}" in "${href}"`,
+      );
+    }
+    return;
+  }
+
+  if (pathOnly.includes("releases")) {
+    return;
+  }
+
   if (pathOnly.includes("benchmarks") && params.has("workload")) {
     const wid = params.get("workload") || "";
     if (!ctx.validWorkloadIds.has(wid)) {
@@ -203,6 +217,26 @@ async function main() {
   const validWorkloadIds = new Set(
     (headlessMod.BENCHMARK_WORKLOADS || []).map((w) => w.id),
   );
+  const studiesBundlePath = path.join(repoRoot, "dist/site-node/studies.mjs");
+  if (fs.existsSync(studiesBundlePath)) {
+    const studiesMod = await import(pathToFileURL(studiesBundlePath).href);
+    for (const w of studiesMod.ALL_BENCHMARK_WORKLOADS || []) {
+      validWorkloadIds.add(w.id);
+    }
+  }
+  const researchArticleIds = new Set();
+  const researchArticlesJsonPath = path.join(
+    repoRoot,
+    "dist/site/research/articles.json",
+  );
+  if (fs.existsSync(researchArticlesJsonPath)) {
+    const researchBundle = JSON.parse(
+      fs.readFileSync(researchArticlesJsonPath, "utf8"),
+    );
+    for (const a of researchBundle.articles || []) {
+      researchArticleIds.add(a.id);
+    }
+  }
 
   const guideById = new Map();
   const headingIdsByGuide = new Map();
@@ -351,10 +385,17 @@ async function main() {
     validApiIds,
     scenarioById,
     validWorkloadIds,
+    researchArticleIds,
   };
   const linkFailuresBefore = failures.length;
 
-  for (const htmlFile of ["dist/site/docs/index.html", "dist/site/index.html"]) {
+  for (const htmlFile of [
+    "dist/site/docs/index.html",
+    "dist/site/index.html",
+    "dist/site/research/index.html",
+    "dist/site/releases/index.html",
+  ]) {
+    if (!fs.existsSync(path.join(repoRoot, htmlFile))) continue;
     const html = fs.readFileSync(path.join(repoRoot, htmlFile), "utf8");
     for (const href of extractHrefsFromHtml(html)) {
       validateSiteHref(href, htmlFile, linkCtx, failures);

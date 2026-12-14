@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "limitationsHref": "docs/?doc=limitations",
+  "releases": [
+    {
+      "version": "0.1.1",
+      "tag": "v0.1.1",
+      "date": "2026-12-14",
+      "status": "Current Release",
+      "summary": "Web-first 3D rigid-body physics engine with 4-wide Highway WASM SIMD128, zero-copy SoA TypeScript API, 3D KRB energy conservation, 3D buoyancy & aerodynamics, 92 interactive scenes, and verified cross-engine accuracy/scaling studies.",
+      "highlights": [
+        "Single-pass interleaved PGS solver (hard joints → 4-point persistent manifolds with 2-axis Coulomb friction → implicit CFM soft springs).",
+        "3D Kinematic Restitution Balancing (KRB) with world-space inverse inertia tensor coupling and zero velocity-bias workarounds.",
+        "First-class 3D fluid dynamics: Archimedes center-of-buoyancy torque, hydrodynamic drag, DragSurface3D panels, LiftingSurface3D airfoils, and volumetric AirGrid3D flow fields.",
+        "Complete website suite: 92 verifiable scenarios (6 flagships), 24 benchmark workloads across 4 engines, Accuracy & Scaling Studies with 2/4/8 ms budgets, dual-iframe build comparison, searchable docs + llms.txt, and 6 data-bound Research articles."
+      ],
+      "knownLimitations": [
+        "Single-threaded WASM SIMD128 is the default browser mode; multi-threaded pthreads require cross-origin isolation headers (COOP/COEP) not available on GitHub Pages.",
+        "Velocity-space CFM soft springs prioritize real-time stability under contact loads and exhibit predictable phase lag on coarse 1-substep harmonic oscillators (documented in the Interleaved PGS Springs research note).",
+        "Continuous collision detection (CCD) uses speculative contacts and substeps rather than full swept TOI across arbitrary concave triangle meshes."
+      ]
+    }
+  ],
+  "downloads": [
+    {
+      "id": "gearbox3d-simd-standalone",
+      "label": "Standalone Browser Bundle (SIMD128 ST)",
+      "description": "Self-contained IIFE bundle with embedded SIMD128 WebAssembly module for script-tag usage.",
+      "filePath": "gearbox3d.js",
+      "format": "JS + embedded WASM"
+    },
+    {
+      "id": "gearbox3d-scalar-standalone",
+      "label": "Diagnostic Standalone Bundle (Scalar ST)",
+      "description": "Identical C++ engine compiled without SIMD128 for parity verification and hardware fallback diagnostics.",
+      "filePath": "gearbox3d-scalar.js",
+      "format": "JS + embedded WASM"
+    },
+    {
+      "id": "studies-reference-json",
+      "label": "Reference Accuracy & Scaling Study Dataset (JSON)",
+      "description": "Machine-readable schema-versioned study dataset generated from compiled WASM and all 4 live adapters.",
+      "filePath": "data/studies/reference-dataset.json",
+      "format": "JSON"
+    },
+    {
+      "id": "studies-reference-csv",
+      "label": "Reference Accuracy & Scaling Study Dataset (CSV)",
+      "description": "Tidy CSV table emitting every tested accuracy rung, scaling count, SIMD parity case, and KRB ablation point including failures.",
+      "filePath": "data/studies/reference-dataset.csv",
+      "format": "CSV"
+    },
+    {
+      "id": "docs-llms-txt",
+      "label": "Documentation & API Summary (llms.txt)",
+      "description": "Structured plain-text index of guides, TypeScript API signatures, flagships, and benchmark references.",
+      "filePath": "docs/llms.txt",
+      "format": "Text"
+    }
+  ],
+  "comparisons": [
+    {
+      "id": "compare-simd-vs-scalar-stack",
+      "label": "SIMD128 vs Scalar — 7-Box Stack Parity",
+      "description": "Verify zero-divergence parity between the default SIMD128 build and the diagnostic scalar build in isolated iframes.",
+      "href": "compare/?baseline=current-simd&candidate=current-scalar&scene=seven-box-stack&preset=reference&seed=1"
+    },
+    {
+      "id": "compare-simd-vs-scalar-krb",
+      "label": "SIMD128 vs Scalar — Spinning Oblique Bounce",
+      "description": "Compare rotational impact energy conservation across SIMD128 and scalar builds step-by-step.",
+      "href": "compare/?baseline=current-simd&candidate=current-scalar&scene=spinning-oblique-bounce&preset=reference&seed=1"
+    },
+    {
+      "id": "compare-krb-ablation",
+      "label": "Same-Binary KRB ON vs KRB OFF Ablation",
+      "description": "Run the identical ST SIMD binary with KRB toggled to visualize energy conservation divergence in real time.",
+      "href": "compare/?baseline=current-simd&candidate=current-simd&scene=spinning-oblique-bounce&preset=reference&seed=1&mode=ablation"
+    },
+    {
+      "id": "compare-pinned-baseline",
+      "label": "Pinned Baseline vs Current Build",
+      "description": "Open the dual-runtime regression workbench preconfigured to compare against a pinned release bundle.",
+      "href": "compare/?baseline=pinned-baseline&candidate=current-simd&scene=seven-box-stack&preset=reference&seed=1"
+    }
+  ]
+}

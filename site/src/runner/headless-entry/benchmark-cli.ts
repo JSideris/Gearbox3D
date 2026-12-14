@@ -12,7 +12,9 @@ import {
 import { runBenchmarkSuite } from "../../benchmarks/protocol-runner.js";
 import type { BenchmarkProfile } from "../../benchmarks/types.js";
 import {
+  ALL_BENCHMARK_WORKLOADS,
   BENCHMARK_WORKLOADS,
+  EXTENDED_BENCHMARK_WORKLOADS,
   getBenchmarkWorkload,
   listBenchmarkWorkloads,
 } from "../../benchmarks/workloads/index.js";
@@ -137,7 +139,7 @@ function parseBenchmarkCliArgs(argv: string[]): BenchmarkCliArgs {
 export async function runBenchmarkCli(argv: string[]): Promise<number> {
   const usage =
     "Usage:\n" +
-    "  node site/run-benchmark.mjs [--workload <id|all|performance|fidelity>] [--engines <gearbox3d,rapier3d,jolt>] [--profile <defaults|matched-workload|matched-accuracy>] [--mode <auto|st|mt>] [--trials <n>] [--seed <n>] [--out <file.json>] [--csv <file.csv>]\n" +
+    "  node site/run-benchmark.mjs [--workload <id|all|extended|all-24|performance|fidelity>] [--engines <gearbox3d,rapier3d,jolt,cannon-es>] [--profile <defaults|matched-workload|matched-accuracy>] [--mode <auto|st|mt>] [--trials <n>] [--seed <n>] [--out <file.json>] [--csv <file.csv>]\n" +
     "  node site/run-benchmark.mjs --list";
 
   let args: BenchmarkCliArgs;
@@ -189,6 +191,10 @@ export async function runBenchmarkCli(argv: string[]): Promise<number> {
   let workloadIds: string[];
   if (args.workload === "all") {
     workloadIds = BENCHMARK_WORKLOADS.map((w) => w.id);
+  } else if (args.workload === "extended") {
+    workloadIds = EXTENDED_BENCHMARK_WORKLOADS.map((w) => w.id);
+  } else if (args.workload === "all-24") {
+    workloadIds = ALL_BENCHMARK_WORKLOADS.map((w) => w.id);
   } else if (args.workload === "performance") {
     workloadIds = listBenchmarkWorkloads("performance").map((w) => w.id);
   } else if (args.workload === "fidelity") {
@@ -200,7 +206,7 @@ export async function runBenchmarkCli(argv: string[]): Promise<number> {
       .filter(Boolean);
     for (const id of reqList) {
       if (!getBenchmarkWorkload(id)) {
-        const known = BENCHMARK_WORKLOADS.map((w) => w.id).join(", ");
+        const known = ALL_BENCHMARK_WORKLOADS.map((w) => w.id).join(", ");
         console.error(
           `Error: Unknown workload "${id}". Known workloads: ${known}`,
         );

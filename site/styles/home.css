@@ -237,13 +237,84 @@ body:has(.big) {
 .cards button:hover strong {
   color: #cb410e;
 }
+#findings {
+  border-top: 1px solid var(--line);
+}
+.findings-lead {
+  max-width: 78ch;
+  margin-bottom: 28px;
+}
+.findings-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.finding-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px;
+  border-radius: 14px;
+  border: 1px solid #d7dae0;
+  background: var(--paper);
+}
+.finding-label {
+  font:
+    600 11px Mono,
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #535962;
+}
+.finding-value {
+  font-size: clamp(24px, 2.5vw, 32px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+.finding-context {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #464c54;
+  flex: 1;
+}
+.finding-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e5ea;
+  font:
+    600 12px Mono,
+    monospace;
+}
+.finding-links a {
+  color: var(--ink);
+}
+.finding-links a:hover {
+  color: var(--accent);
+}
+.finding-links a[data-claim-link="runnable"] {
+  color: var(--accent);
+  margin-left: auto;
+}
+.findings-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+.findings-loading {
+  color: #535962;
+  font-size: 14px;
+}
 #flagships {
   border-top: 1px solid var(--line);
 }
 .flagship-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 26px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
 }
 .flagship-card {
   display: flex;
@@ -341,7 +412,9 @@ body:has(.big) {
 
 /* Home responsive breakpoints */
 @media (max-width: 980px) {
-  .features {
+  .features,
+  .findings-grid,
+  .flagship-grid {
     grid-template-columns: 1fr 1fr;
   }
   .controls {
@@ -357,6 +430,7 @@ body:has(.big) {
 @media (max-width: 780px) {
   .split,
   .cards,
+  .findings-grid,
   .flagship-grid,
   .features,
   #docs .wrap {

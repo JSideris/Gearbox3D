@@ -1,18 +1,33 @@
+import { AERODYNAMICS_EXTRA_SCENARIOS } from "./catalogue/aerodynamics-extra.js";
 import { airGridWindShearScenario } from "./catalogue/air-grid-wind-shear.js";
 import { anisotropicHingeAxisScenario } from "./catalogue/anisotropic-hinge-axis.js";
+import { ARCHITECTURE_EXTRA_SCENARIOS } from "./catalogue/architecture-extra.js";
 import { ballSocketChainScenario } from "./catalogue/ball-socket-chain.js";
+import { BUOYANCY_EXTRA_SCENARIOS } from "./catalogue/buoyancy-extra.js";
+import { COLLISION_EXTRA_SCENARIOS } from "./catalogue/collision-extra.js";
+import { CONTACT_EXTRA_SCENARIOS } from "./catalogue/contact-extra.js";
 import { cylinderRollAndRestScenario } from "./catalogue/cylinder-roll-and-rest.js";
 import { elasticHeadOnSpheresScenario } from "./catalogue/elastic-head-on-spheres.js";
+import { ENERGY_EXTRA_SCENARIOS } from "./catalogue/energy-extra.js";
 import { gearRackAndPinionScenario } from "./catalogue/gear-rack-and-pinion.js";
 import { heavyOnLightStackScenario } from "./catalogue/heavy-on-light-stack.js";
 import { heightfieldBowlCascadeScenario } from "./catalogue/heightfield-bowl-cascade.js";
 import { inclinedFrictionRampScenario } from "./catalogue/inclined-friction-ramp.js";
 import { inertiaAwareHydroDragScenario } from "./catalogue/inertia-aware-hydro-drag.js";
+import { INTRO_EXTRA_SCENARIOS } from "./catalogue/intro-extra.js";
+import { MACHINERY_EXTRA_SCENARIOS } from "./catalogue/machinery-extra.js";
 import { multiIslandSleepStressScenario } from "./catalogue/multi-island-sleep-stress.js";
+import { QUERIES_EXTRA_SCENARIOS } from "./catalogue/queries-extra.js";
 import { speculativeBoxContactsScenario } from "./catalogue/speculative-box-contacts.js";
+import { STRESS_EXTRA_SCENARIOS } from "./catalogue/stress-extra.js";
+import { TERRAIN_EXTRA_SCENARIOS } from "./catalogue/terrain-extra.js";
 import { disappearingFloorScenario } from "./disappearing-floor.js";
 import { cargoHarbourScenario } from "./flagship/cargo-harbour.js";
+import { earthquakeTableScenario } from "./flagship/earthquake-table.js";
 import { marbleMachineScenario } from "./flagship/marble-machine.js";
+import { towerCraneScenario } from "./flagship/tower-crane.js";
+import { vehicleSuspensionScenario } from "./flagship/vehicle-suspension.js";
+import { windTunnelScenario } from "./flagship/wind-tunnel.js";
 import { floatingHullScenario } from "./floating-hull.js";
 import { gliderScenario } from "./glider.js";
 import {
@@ -81,9 +96,25 @@ const REGISTERED_SCENARIOS: ScenarioDefinition[] = [
   inertiaAwareHydroDragScenario,
   airGridWindShearScenario,
   multiIslandSleepStressScenario,
-  // 2 Flagship showcases (34 total)
+  // 6 Flagship showcases
   marbleMachineScenario,
   cargoHarbourScenario,
+  vehicleSuspensionScenario,
+  windTunnelScenario,
+  towerCraneScenario,
+  earthquakeTableScenario,
+  // 54 Phase 7 domain catalogue scenarios (92 total)
+  ...INTRO_EXTRA_SCENARIOS,
+  ...COLLISION_EXTRA_SCENARIOS,
+  ...CONTACT_EXTRA_SCENARIOS,
+  ...ENERGY_EXTRA_SCENARIOS,
+  ...MACHINERY_EXTRA_SCENARIOS,
+  ...TERRAIN_EXTRA_SCENARIOS,
+  ...BUOYANCY_EXTRA_SCENARIOS,
+  ...AERODYNAMICS_EXTRA_SCENARIOS,
+  ...QUERIES_EXTRA_SCENARIOS,
+  ...ARCHITECTURE_EXTRA_SCENARIOS,
+  ...STRESS_EXTRA_SCENARIOS,
 ];
 
 export const SCENARIO_REGISTRY: ReadonlyMap<string, ScenarioDefinition> =

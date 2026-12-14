@@ -43,12 +43,13 @@ export const ENGINE_IDS: readonly EngineId[] = [
   "gearbox3d",
   "rapier3d",
   "jolt",
+  "cannon-es",
 ] as const;
 
 /**
- * Synchronous lightweight metadata for all 3 engines so the Benchmarks page
- * renders the 3-engine capability matrix and translation specs immediately
- * without eagerly downloading Rapier 3D or Jolt WASM chunks.
+ * Synchronous lightweight metadata for all 4 engines so the Benchmarks page
+ * renders the 4-engine capability matrix and translation specs immediately
+ * without eagerly downloading Rapier 3D, Jolt WASM, or Cannon-es chunks.
  */
 export const ADAPTER_DESCRIPTORS: Record<EngineId, AdapterDescriptor> = {
   gearbox3d: {
@@ -334,10 +335,114 @@ export const ADAPTER_DESCRIPTORS: Record<EngineId, AdapterDescriptor> = {
         "Single-threaded (ST) jolt-physics/wasm-compat build; deterministic for identical initial state in ST mode. Every Emscripten wrapper object is explicitly freed via Jolt.destroy().",
     },
   },
+  "cannon-es": {
+    id: "cannon-es",
+    name: "Cannon-es",
+    version: BUILD_METADATA.engines["cannon-es"].version,
+    license: BUILD_METADATA.engines["cannon-es"].license,
+    licenseHref: "../cannon-es-LICENSE.txt",
+    packageName: BUILD_METADATA.engines["cannon-es"].packageName,
+    entrypoint: BUILD_METADATA.engines["cannon-es"].entrypoint,
+    bundleSha256: BUILD_METADATA.engines["cannon-es"].bundleSha256,
+    supportsMultithreading: false,
+    capabilities: {
+      "rigid-body-3d": {
+        status: "supported",
+        notes:
+          "6-DOF rigid bodies in SI units (Y-up) via pure-JavaScript cannon-es 0.20.0 ESM with GSSolver and SAPBroadphase.",
+      },
+      krb: {
+        status: "unsupported",
+        notes:
+          "Cannon-es does not implement Gearbox3D's analytic 3D Kinematic Restitution Balancing (KRB) energy tax.",
+      },
+      "joints-hinge": {
+        status: "supported",
+        notes:
+          "HingeConstraint revolute constraint with optional velocity motor (angle limits are not natively bounded).",
+      },
+      "joints-ball-socket": {
+        status: "supported",
+        notes: "PointToPointConstraint 3-DOF spherical constraint.",
+      },
+      "joints-distance": {
+        status: "supported",
+        notes: "DistanceConstraint bilateral distance constraint.",
+      },
+      "joints-spring": {
+        status: "supported",
+        notes:
+          "Spring force generator applied before each solver substep using stiffness k and damping c translated from (frequencyHz, dampingRatio).",
+      },
+      "joints-slider": {
+        status: "unsupported",
+        notes:
+          "Cannon-es does not provide a native 1-DOF prismatic slider constraint with translation limits and motors.",
+      },
+      "joints-gear": {
+        status: "unsupported",
+        notes: "Cannon-es does not provide a native gear transmission constraint.",
+      },
+      "shape-convex-hull": {
+        status: "supported",
+        notes:
+          "ConvexPolyhedron shape constructed with outward-oriented CCW faces.",
+      },
+      "shape-triangle-mesh": {
+        status: "supported",
+        notes:
+          "Static Trimesh shape (note: cannon-es narrowphase supports sphere/plane vs Trimesh only, not box vs Trimesh).",
+      },
+      "shape-heightfield": {
+        status: "supported",
+        notes:
+          "Heightfield shape rotated -90° around X into Y-up world space with uniform elementSize grid.",
+      },
+      buoyancy: {
+        status: "unsupported",
+        notes:
+          "Cannon-es does not include a built-in Archimedes buoyancy or hydrodynamic drag solver.",
+      },
+      aerodynamics: {
+        status: "unsupported",
+        notes:
+          "Cannon-es does not include a built-in 3D aerodynamic drag/lift or atmosphere grid solver.",
+      },
+      "spatial-queries": {
+        status: "supported",
+        notes:
+          "world.raycastClosest for segment raycasts plus AABB and sphere overlap traversal across world bodies.",
+      },
+      "batch-queries": {
+        status: "unsupported",
+        notes:
+          "Cannon-es does not expose a zero-copy native batched spatial query API.",
+      },
+    },
+    translation: {
+      materialMixing:
+        "Single isotropic friction coefficient and restitution combined via cached Material + ContactMaterial pairs using the requested combine rule (default geometric mean friction / average restitution).",
+      massAndInertia:
+        "SI units (kg, m, s), Y-up right-handed coordinates. Explicit mass overrides volume*density; capsules are represented as compound sphere-cylinder-sphere shapes.",
+      sleeping:
+        "World allowSleep (default false) and per-body allowSleep flag; default body linearDamping=0.01, angularDamping=0.01 preserved in defaults profile and zeroed in matched profiles.",
+      joints:
+        "Gauss-Seidel GSSolver with configurable solver.iterations (default 10) and outer substeps; Spring force generators apply Hooke+damping forces prior to each substep.",
+      queries:
+        "Per-query JS calls: world.raycastClosest (exact raycast) plus body AABB and exact primitive-sphere overlap traversal for AABB and radius queries.",
+      determinism:
+        "Pure JavaScript ESM (zero WASM payload, single-threaded only); deterministic for identical initial state and fixed dt steps.",
+    },
+  },
 };
 
 export function isEngineId(value: string): value is EngineId {
-  return value === "gearbox3d" || value === "rapier3d" || value === "jolt";
+  return (
+    value === "gearbox3d" ||
+    value === "rapier3d" ||
+    value === "jolt" ||
+    value === "cannon-es"
+  );
 }
 
 const adapterCache = new Map<EngineId, Promise<PhysicsEngineAdapter>>();
@@ -379,6 +484,9 @@ export async function loadAdapter(id: EngineId): Promise<PhysicsEngineAdapter> {
     } else if (id === "jolt") {
       const mod = await import("./jolt-adapter.js");
       instance = new mod.JoltWasmAdapter();
+    } else if (id === "cannon-es") {
+      const mod = await import("./cannon-adapter.js");
+      instance = new mod.CannonEsAdapter();
     } else {
       throw new Error(`Unknown engine adapter id: ${String(id)}`);
     }

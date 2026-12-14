@@ -7,7 +7,7 @@
     <title>Benchmarks — Gearbox3D</title>
     <meta
       name="description"
-      content="Reproducible cross-engine 3D physics benchmarks comparing Gearbox3D, Rapier 3D, and Jolt WASM across 12 performance and fidelity workloads."
+      content="Reproducible cross-engine 3D physics benchmarks and accuracy/scaling studies comparing Gearbox3D, Rapier 3D, Jolt WASM, and Cannon-es across 24 workloads."
     />
     <link rel="icon" href="../mark.svg" />
     <link rel="stylesheet" href="../style.css" />
@@ -37,6 +37,8 @@
           >
           <a data-route="compare" href="../compare/">Compare</a>
           <a data-route="docs" href="../docs/">Docs</a>
+          <a data-route="research" href="../research/">Research</a>
+          <a data-route="releases" href="../releases/">Releases</a>
         </nav>
         <a class="git" href="https://github.com/JSideris/Gearbox3D"
           ><svg><use href="#github" /></svg>GitHub <span>↗</span></a
@@ -47,13 +49,14 @@
     <main class="wrap page-main">
       <div class="page-head">
         <div>
-          <div class="label">Cross-Engine Benchmark Suite</div>
-          <h1 class="page-title">Gearbox3D vs. Rapier 3D &amp; Jolt WASM</h1>
+          <div class="label">Cross-Engine Benchmark Suite &amp; Studies</div>
+          <h1 class="page-title">Gearbox3D vs. Rapier 3D, Jolt WASM &amp; Cannon-es</h1>
           <p>
-            12 deterministic performance and physical-fidelity workloads run
-            through the typed <code>PhysicsEngineAdapter</code> contract with
-            disclosed solver settings, rotated trial order, ST/MT separation,
-            and strict ranking exclusion for failed or unsupported runs.
+            12 core + 12 extended deterministic workloads and published
+            accuracy/scaling studies run through the typed
+            <code>PhysicsEngineAdapter</code> contract with disclosed solver
+            settings, rotated trial order, ST/MT separation, and strict ranking
+            exclusion for failed or unsupported runs.
           </p>
         </div>
       </div>
@@ -83,6 +86,14 @@
               aria-pressed="false"
             >
               Visual Comparison (Synced)
+            </button>
+            <button
+              type="button"
+              id="bench-tab-studies"
+              data-bench-view="studies"
+              aria-pressed="false"
+            >
+              Accuracy &amp; Scaling Studies
             </button>
           </div>
           <span class="mono-dim" id="bench-build-meta"></span>
@@ -115,9 +126,11 @@
               <label class="field">
                 <span>Workloads</span>
                 <select id="bench-workload-filter">
-                  <option value="all" selected>All 12 Workloads</option>
-                  <option value="performance">Performance (6)</option>
-                  <option value="fidelity">Fidelity (6)</option>
+                  <option value="all" selected>Core 12 Workloads</option>
+                  <option value="performance">Core Performance (6)</option>
+                  <option value="fidelity">Core Fidelity (6)</option>
+                  <option value="extended">Extended (12)</option>
+                  <option value="all-24">All 24 Workloads</option>
                 </select>
               </label>
 
@@ -174,6 +187,15 @@
                       checked
                     />
                     Jolt WASM
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="bench-engine"
+                      value="cannon-es"
+                      checked
+                    />
+                    Cannon-es
                   </label>
                 </div>
               </div>
@@ -311,6 +333,14 @@
                     />
                     Jolt WASM
                   </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="cmp-engine"
+                      value="cannon-es"
+                    />
+                    Cannon-es
+                  </label>
                 </div>
               </div>
 
@@ -340,10 +370,21 @@
 
           <div id="cmp-grid" class="compare-grid"></div>
         </div>
+
+        <!-- Accuracy & Scaling Studies Mode -->
+        <div id="bench-studies-panel" hidden>
+          <div id="bench-studies-root">
+            <p class="mono-dim">
+              Open the Accuracy &amp; Scaling Studies tab to view published
+              Pareto cost-vs-error charts, 2/4/8 ms sustainable body-count
+              budgets, SIMD128 parity, and same-binary KRB ablation data.
+            </p>
+          </div>
+        </div>
       </section>
 
       <section class="panel-block">
-        <h2>3-Engine Capability Matrix</h2>
+        <h2>4-Engine Capability Matrix</h2>
         <div class="bench-license-strip">
           <span>Bundled static website benchmark engines:</span>
           <span>Gearbox3D (ISC)</span>
@@ -355,6 +396,10 @@
           <a href="../jolt-LICENSE.txt" target="_blank" rel="noopener"
             >JoltPhysics.js License (MIT) ↗</a
           >
+          <span>·</span>
+          <a href="../cannon-es-LICENSE.txt" target="_blank" rel="noopener"
+            >Cannon-es License (MIT) ↗</a
+          >
         </div>
         <div class="table-wrap">
           <table class="capability-table">
@@ -364,9 +409,34 @@
                 <th>Gearbox3D</th>
                 <th>Rapier 3D</th>
                 <th>Jolt WASM</th>
+                <th>Cannon-es</th>
               </tr>
             </thead>
             <tbody id="bench-cap-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel-block" id="bench-evaluations-section">
+        <h2>Candidate Engine Evaluation &amp; Coverage-Gap Matrix</h2>
+        <p class="section-sub">
+          Formal licensing, redistribution safety, and coverage-gap review of
+          additional web 3D physics candidates before integrating Cannon-es as
+          the pure-JavaScript baseline.
+        </p>
+        <div class="table-wrap">
+          <table class="bench-table">
+            <thead>
+              <tr>
+                <th>Engine</th>
+                <th>Package / Upstream</th>
+                <th>License</th>
+                <th>Redistributable</th>
+                <th>Decision</th>
+                <th>Coverage Gap &amp; Rationale</th>
+              </tr>
+            </thead>
+            <tbody id="bench-eval-body"></tbody>
           </table>
         </div>
       </section>

@@ -64,6 +64,9 @@ function resolveEngineHash(
   if (engineId === "rapier3d") {
     return report.build.engines.rapier3d.bundleSha256;
   }
+  if (engineId === "cannon-es") {
+    return report.build.engines["cannon-es"].bundleSha256;
+  }
   return report.build.engines.jolt.bundleSha256;
 }
 

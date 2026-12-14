@@ -162,5 +162,27 @@ export function buildStandardLadder(
         },
       },
     ],
+    "cannon-es": [
+      {
+        id: "ce-4i-1s",
+        label: "4 iters / 1 sub",
+        config: { ...base, velocityIterations: 4, substeps: 1 },
+      },
+      {
+        id: "ce-10i-1s",
+        label: "10 iters / 1 sub",
+        config: { ...base, velocityIterations: 10, substeps: 1 },
+      },
+      {
+        id: "ce-20i-1s",
+        label: "20 iters / 1 sub",
+        config: { ...base, velocityIterations: 20, substeps: 1 },
+      },
+      {
+        id: "ce-20i-2s",
+        label: "20 iters / 2 sub",
+        config: { ...base, velocityIterations: 20, substeps: 2 },
+      },
+    ],
   };
 }

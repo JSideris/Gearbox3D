@@ -212,7 +212,14 @@ function buildLlmsTexts({
   }
   llmsLines.push("");
   llmsLines.push("## Flagship Interactive Showcases");
-  for (const fId of ["marble-machine", "cargo-harbour"]) {
+  for (const fId of [
+    "marble-machine",
+    "cargo-harbour",
+    "vehicle-suspension",
+    "wind-tunnel",
+    "tower-crane",
+    "earthquake-table",
+  ]) {
     const sc = scenarios.find((s) => s.id === fId);
     if (sc) {
       llmsLines.push(
