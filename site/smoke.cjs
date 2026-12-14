@@ -94,13 +94,66 @@ function attachErrorCollectors(page) {
   return errors;
 }
 
+function assertCssBundleIntegrity(distSiteDir) {
+  const stylePath = path.join(distSiteDir, "style.css");
+  assert.ok(fs.existsSync(stylePath), "Expected bundled dist/site/style.css to exist");
+  const css = fs.readFileSync(stylePath, "utf8");
+  assert.ok(css.trim().length > 0, "Expected bundled dist/site/style.css to be non-empty");
+  assert.equal(
+    /@import\b/i.test(css),
+    false,
+    "Bundled dist/site/style.css must not contain unbundled @import directives",
+  );
+
+  const referencedAssets = new Set();
+  const urlPattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)/gi;
+  let match;
+  while ((match = urlPattern.exec(css)) !== null) {
+    const rawUrl = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (!rawUrl || rawUrl.startsWith("data:")) continue;
+    assert.equal(
+      rawUrl.startsWith("/"),
+      false,
+      `Root-relative url() found in dist/site/style.css: ${rawUrl}`,
+    );
+    assert.equal(
+      rawUrl.startsWith("../"),
+      false,
+      `Parent-relative url() found in dist/site/style.css: ${rawUrl}`,
+    );
+    const cleanTarget = rawUrl.split(/[?#]/)[0];
+    const resolved = path.resolve(distSiteDir, cleanTarget);
+    assert.ok(
+      resolved.startsWith(distSiteDir + path.sep) && fs.existsSync(resolved),
+      `Missing asset referenced by dist/site/style.css: ${rawUrl}`,
+    );
+    referencedAssets.add(cleanTarget);
+  }
+
+  for (const expectedAsset of [
+    "inter-latin-400-normal.woff2",
+    "inter-latin-600-normal.woff2",
+    "inter-latin-700-normal.woff2",
+    "inter-latin-800-normal.woff2",
+    "jetbrains-mono-latin-500-normal.woff2",
+    "zero.webp",
+  ]) {
+    assert.ok(
+      referencedAssets.has(expectedAsset),
+      `Expected dist/site/style.css to reference ${expectedAsset}`,
+    );
+  }
+}
+
 async function test() {
   let embeddedServer = null;
   let browser = null;
   let origin = BASE_ORIGIN;
   try {
+    const distSite = path.resolve(__dirname, "../dist/site");
+    assertCssBundleIntegrity(distSite);
+
     if (process.env.SMOKE_AUTO_SERVE === "1") {
-      const distSite = path.resolve(__dirname, "../dist/site");
       embeddedServer = await startEmbeddedServer(distSite, 0);
       const addr = embeddedServer.address();
       origin = `http://127.0.0.1:${addr.port}`;

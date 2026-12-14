@@ -1,0 +1,325 @@
+/* Shared multi-route subpage shell and components (Examples, Benchmarks, Docs) */
+
+.page-main {
+  padding: 40px 0 64px;
+}
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.page-title {
+  font-size: clamp(32px, 4.2vw, 52px);
+  letter-spacing: -0.055em;
+  line-height: 1.08;
+  margin: 12px 0;
+}
+.runtime-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.status-banner {
+  background: #fff4ee;
+  border: 1px solid #f4b79c;
+  color: #7c2604;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  font-size: 14px;
+}
+.workbench-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #535962;
+}
+.field select,
+.field input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #cfd0d3;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: 14px Inter, Arial, sans-serif;
+}
+.field-small input {
+  width: 96px;
+}
+.mode-tabs {
+  display: inline-flex;
+  border: 1px solid #cfd0d3;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+.mode-tabs button {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #535962;
+}
+.mode-tabs button[aria-pressed="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+.playback-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 13px;
+  border: 1px solid #cfd0d3;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.pill-btn:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+.pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pill-primary {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}
+.overlay-toggles {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #535962;
+}
+.overlay-toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* Subpage viewport stage (must follow home.css to override canvas:not(.ready)) */
+.ex-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(340px, 50vw, 540px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--paper);
+  margin-bottom: 24px;
+}
+.ex-stage .telemetry {
+  top: 12px;
+  right: 14px;
+}
+.ex-stage canvas {
+  position: absolute;
+  inset: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: none;
+}
+
+/* Panels, telemetry, metrics, invariants, and badges */
+.panel-block {
+  margin-top: 28px;
+}
+.panel-block h2 {
+  font-size: clamp(20px, 2.2vw, 26px);
+  margin: 0 0 14px;
+  letter-spacing: -0.03em;
+}
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+.stat-cell {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stat-cell span {
+  font: 11px Mono, monospace;
+  text-transform: uppercase;
+  color: #585f67;
+}
+.stat-cell strong {
+  font-size: 16px;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+.metrics-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.metric-pill {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.metric-pill span {
+  color: #535962;
+}
+.invariants-list {
+  display: grid;
+  gap: 8px;
+}
+.inv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 14px;
+  background: #fff;
+}
+.inv-row code {
+  margin-left: auto;
+  font-size: 12px;
+  color: #535962;
+}
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font: 12px Mono, monospace;
+  color: var(--ink);
+}
+.badge-pass {
+  background: #e9f8f0;
+  border-color: #9eddb9;
+  color: #0e6b3d;
+}
+.badge-warn {
+  background: #fff8e6;
+  border-color: #f2cf7c;
+  color: #7d5200;
+}
+.badge-fail {
+  background: #fdecec;
+  border-color: #f3a6a6;
+  color: #9e1b1b;
+}
+
+/* Benchmarks & Docs tables, grids, and cards */
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.capability-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.capability-table th,
+.capability-table td {
+  text-align: left;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.capability-table th {
+  background: var(--paper);
+  font-size: 12px;
+  font-family: Mono, monospace;
+  text-transform: uppercase;
+  color: #585f67;
+}
+.capability-table tr:last-child td {
+  border-bottom: 0;
+}
+.translation-grid,
+.docs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+.translation-card,
+.doc-card {
+  display: block;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+}
+.doc-card:hover {
+  border-color: var(--ink);
+}
+.translation-card h3,
+.doc-card h3 {
+  font-size: 18px;
+  margin: 8px 0 8px;
+}
+.translation-card p,
+.doc-card p {
+  font-size: 14px;
+}
+.docs-quickstart {
+  display: grid;
+  grid-template-columns: 38% 58%;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: start;
+}
+
+/* Subpage responsive breakpoints */
+@media (max-width: 780px) {
+  .docs-quickstart {
+    grid-template-columns: 100%;
+  }
+  .inv-row code {
+    margin-left: 0;
+  }
+}

@@ -22,7 +22,6 @@ function copy(from, to = path.basename(from)) {
 // Root static assets & standalone WASM bundle (relative URLs from all routes)
 for (const name of [
   "index.html",
-  "style.css",
   "mark.svg",
   "zero.webp",
   "tower.webp",
@@ -82,6 +81,16 @@ const scenarioSourcesPlugin = {
 };
 
 async function runBuilds() {
+  // Bundled stylesheet (inlines site/styles/*.css into dist/site/style.css)
+  await build({
+    absWorkingDir: siteDir,
+    entryPoints: ["style.css"],
+    outfile: path.join(outDir, "style.css"),
+    bundle: true,
+    minify: true,
+    external: ["*.woff2", "*.webp"],
+  });
+
   // Browser ESM bundles with code-splitting across Home, Examples, Benchmarks, Docs
   await build({
     absWorkingDir: siteDir,
