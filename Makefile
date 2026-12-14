@@ -29,8 +29,9 @@ TEST_TARGET_ST = runTests-st
 BENCH_TARGET = runBenchmarks
 
 # Source files
-SRC = $(wildcard $(SRC_DIR)/*.cpp) $(wildcard $(SRC_DIR)/world/*.cpp) $(wildcard $(SRC_DIR)/solvers/*.cpp)
+SRC = $(wildcard $(SRC_DIR)/*.cpp) $(wildcard $(SRC_DIR)/world/*.cpp) $(wildcard $(SRC_DIR)/world/fluids/*.cpp) $(wildcard $(SRC_DIR)/solvers/*.cpp)
 NATIVE_SRC = $(filter-out $(SRC_DIR)/main.cpp,$(SRC))
+HEADERS = $(wildcard $(INCLUDE_DIR)/*.h) $(wildcard $(SRC_DIR)/world/fluids/*.h)
 
 # Outputs
 OUTPUT_JS_MT = $(BUILD_DIR)/$(TARGET)-mt.js
@@ -56,29 +57,29 @@ all: wasm
 
 wasm: $(OUTPUT_JS_MT) $(OUTPUT_JS_ST)
 
-$(OUTPUT_JS_MT): $(SRC) $(wildcard $(INCLUDE_DIR)/*.h)
+$(OUTPUT_JS_MT): $(SRC) $(HEADERS)
 	mkdir -p $(BUILD_DIR)
 	$(EMCC) $(COMMON_WASM_FLAGS) $(KRB_FLAGS) $(MT_FLAGS) $(SRC) -o $(OUTPUT_JS_MT)
 
-$(OUTPUT_JS_ST): $(SRC) $(wildcard $(INCLUDE_DIR)/*.h)
+$(OUTPUT_JS_ST): $(SRC) $(HEADERS)
 	mkdir -p $(BUILD_DIR)
 	$(EMCC) $(COMMON_WASM_FLAGS) $(KRB_FLAGS) $(ST_FLAGS) $(SRC) -o $(OUTPUT_JS_ST)
 
 test: $(TEST_TARGET)
 
-$(TEST_TARGET): $(NATIVE_SRC) $(TEST_SRC) $(wildcard $(INCLUDE_DIR)/*.h)
+$(TEST_TARGET): $(NATIVE_SRC) $(TEST_SRC) $(HEADERS)
 	$(CXX) $(GTEST_FLAGS) -o $(TEST_TARGET) $(NATIVE_SRC) $(TEST_SRC) $(GTEST_LIBS)
 	./$(TEST_TARGET)
 
 test-st: $(TEST_TARGET_ST)
 
-$(TEST_TARGET_ST): $(NATIVE_SRC) $(TEST_SRC) $(wildcard $(INCLUDE_DIR)/*.h)
+$(TEST_TARGET_ST): $(NATIVE_SRC) $(TEST_SRC) $(HEADERS)
 	$(CXX) $(GTEST_FLAGS_ST) -o $(TEST_TARGET_ST) $(NATIVE_SRC) $(TEST_SRC) $(GTEST_LIBS)
 	./$(TEST_TARGET_ST)
 
 benchmark: $(BENCH_TARGET)
 
-$(BENCH_TARGET): $(NATIVE_SRC) $(BENCH_SRC) $(wildcard $(INCLUDE_DIR)/*.h)
+$(BENCH_TARGET): $(NATIVE_SRC) $(BENCH_SRC) $(HEADERS)
 	$(CXX) $(BENCH_FLAGS) -o $(BENCH_TARGET) $(NATIVE_SRC) $(BENCH_SRC)
 	./$(BENCH_TARGET)
 
