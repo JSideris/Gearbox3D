@@ -22,7 +22,7 @@
     "test:ts": "jest --config jest.config.js",
     "test:wasm": "node scripts/wasm-smoke-test.mjs",
     "check:docs": "node site/scripts/check-docs.mjs",
-    "test:site:unit": "node site/tests/phase1-headless.test.mjs && node site/tests/phase2-headless.test.mjs && node site/tests/phase3-headless.test.mjs && node site/tests/phase4-headless.test.mjs && node site/tests/phase5-headless.test.mjs && node site/tests/phase6-headless.test.mjs && node site/tests/phase7-headless.test.mjs && npm run check:docs && npm run check:claims",
+    "test:site:unit": "node site/tests/engine-wasm-binary.test.mjs && node site/tests/docs-node-wasm-shim.test.mjs && node site/tests/phase1-headless.test.mjs && node site/tests/phase2-headless.test.mjs && node site/tests/phase3-headless.test.mjs && node site/tests/phase4-headless.test.mjs && node site/tests/phase5-headless.test.mjs && node site/tests/phase6-headless.test.mjs && node site/tests/phase7-headless.test.mjs && npm run check:docs && npm run check:claims",
     "test:site": "npm run typecheck:site && npm run build:site && npm run test:site:unit && SMOKE_AUTO_SERVE=1 node site/smoke.cjs",
     "test": "npm run test:cpp && npm run test:ts && npm run test:wasm",
     "bench:cpp": "make benchmark -B",
@@ -62,6 +62,7 @@
   ],
   "author": "Joshua Sideris",
   "license": "ISC",
+  "homepage": "https://gearboxphysics.com/3d/",
   "bugs": {
     "url": "https://github.com/JSideris/Gearbox3D/issues"
   },

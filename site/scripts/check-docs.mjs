@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { writeNodeGearboxShim } from "./node-gearbox-shim.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -584,23 +585,12 @@ async function main() {
       }
     }
 
-    // Create a Node WASM bootstrap shim mapping "gearbox3d" -> dist/js/gearbox.js + real ST WASM
+    // Node bootstrap: ENVIRONMENT=web,worker builds ignore wasmBinary; use instantiateWasm.
     const shimPath = path.join(tmpDir, "gearbox3d-shim.mjs");
-    const gearboxUrl = pathToFileURL(distJsPath).href;
-    const wasmPathJson = JSON.stringify(distWasmPath);
-    fs.writeFileSync(
-      shimPath,
-      [
-        `import fs from "node:fs";`,
-        `import gearbox, * as allExports from ${JSON.stringify(gearboxUrl)};`,
-        `const wasmBytes = new Uint8Array(fs.readFileSync(${wasmPathJson}));`,
-        `const origInit = gearbox.init.bind(gearbox);`,
-        `gearbox.init = (opts = {}) => origInit({ ...opts, mode: "st", wasmBinary: opts.wasmBinary ?? wasmBytes });`,
-        `export * from ${JSON.stringify(gearboxUrl)};`,
-        `export default gearbox;`,
-      ].join("\n") + "\n",
-      "utf8",
-    );
+    writeNodeGearboxShim(shimPath, {
+      gearboxJsPath: distJsPath,
+      wasmPath: distWasmPath,
+    });
 
     // Transpile and execute every "exec" snippet against real compiled WASM!
     const shimUrl = pathToFileURL(shimPath).href;
