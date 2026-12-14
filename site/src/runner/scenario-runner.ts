@@ -1,3 +1,5 @@
+import type { FlatWater } from "../../../typescript/src/Buoyancy.js";
+import { BODY_TYPES } from "../../../typescript/src/constants.js";
 import type { Gearbox3D } from "../../../typescript/src/engine.js";
 import type { World } from "../../../typescript/src/world.js";
 import { createSeededRng, type SeededRng } from "../scenarios/prng.js";
@@ -17,6 +19,15 @@ import {
   type TelemetrySample,
   type TelemetrySummary,
 } from "../telemetry/telemetry-recorder.js";
+import { ActionDispatcher, type DragLineState } from "./action-dispatcher.js";
+import {
+  BODY_METRIC_DEFS,
+  inspectBody,
+  sampleBodyMetric,
+  type BodyInspectionSnapshot,
+  type BodyMetricQuantity,
+  type PinnedBodyMetric,
+} from "./body-inspector.js";
 
 export interface BodyStateSnapshot {
   id: number | undefined;
@@ -31,6 +42,29 @@ export interface BodyStateSnapshot {
   vx: number;
   vy: number;
   vz: number;
+}
+
+export interface PhysicsEventRecord {
+  step: number;
+  simTimeSec: number;
+  type: "collisionStart" | "collisionEnd" | "sleep" | "wake";
+  bodyIdA: number;
+  bodyIdB?: number;
+  fixtureIdA?: number;
+  fixtureIdB?: number;
+  impulse?: number;
+}
+
+export interface EnvironmentState {
+  gravity: [number, number, number];
+  hasKrb: boolean;
+  velocityIterations: number;
+  positionIterations: number;
+  water: FlatWater | null;
+  air: {
+    density: number;
+    velocity: [number, number, number];
+  };
 }
 
 export interface StepSnapshot {
@@ -61,6 +95,13 @@ export interface RunSummary {
 export interface ScenarioRunnerOptions extends ScenarioOverrides {
   actions?: StepInputAction[];
   telemetryConfig?: TelemetryRecorderConfig;
+  captureEvents?: boolean;
+  maxEvents?: number;
+}
+
+interface InternalScheduledAction extends StepInputAction {
+  origin: "user" | "scenario";
+  executed: boolean;
 }
 
 function nowMs(): number {
@@ -79,9 +120,23 @@ export class ScenarioRunner {
   private ctx: ScenarioContext | null = null;
   private rng: SeededRng;
   private telemetry: TelemetryRecorder;
+  private dispatcher = new ActionDispatcher();
   private visualHints = new Map<number, VisualHint>();
   private meta = new Map<string, unknown>();
-  private actions: StepInputAction[] = [];
+  private actions: InternalScheduledAction[] = [];
+  private pinnedMetrics = new Map<string, PinnedBodyMetric>();
+  private events: PhysicsEventRecord[] = [];
+  private activeContactSets = new Map<number, Set<number>>();
+  private environmentState: EnvironmentState = {
+    gravity: [0, -9.81, 0],
+    hasKrb: true,
+    velocityIterations: 10,
+    positionIterations: 4,
+    water: null,
+    air: { density: 0, velocity: [0, 0, 0] },
+  };
+  private sceneRevision = 0;
+  private referenceInvalidatedByActions = false;
   private currentStep = 0;
   private latestMeasurements: Record<string, number> = {};
   private latestInvariants: InvariantResult[] = [];
@@ -104,6 +159,8 @@ export class ScenarioRunner {
       step: a.step,
       type: a.type,
       payload: { ...a.payload },
+      origin: "user",
+      executed: false,
     }));
   }
 
@@ -115,12 +172,20 @@ export class ScenarioRunner {
     this.config = resolveScenarioConfig(this.scenario.id, this.options);
     this.rng = createSeededRng(this.config.seed);
     this.telemetry.reset();
+    this.dispatcher.reset();
     this.visualHints.clear();
     this.meta.clear();
+    this.events = [];
+    this.activeContactSets.clear();
     this.currentStep = 0;
     this.latestInvariants = [];
     this.recordedInvariants.clear();
     this.failedInvariants = [];
+    this.referenceInvalidatedByActions = false;
+
+    for (const a of this.actions) {
+      a.executed = false;
+    }
 
     const world = this.engine.createWorld();
     world.setTimeStep(this.config.dt);
@@ -136,6 +201,27 @@ export class ScenarioRunner {
       registerVisual: (hint: VisualHint) => {
         this.visualHints.set(hint.bodyId, hint);
       },
+      unregisterVisual: (bodyId: number) => {
+        this.visualHints.delete(bodyId);
+      },
+      scheduleScenarioAction: (action: StepInputAction) => {
+        const keyPayload = JSON.stringify(action.payload ?? {});
+        const exists = this.actions.some(
+          (a) =>
+            a.step === action.step &&
+            a.type === action.type &&
+            JSON.stringify(a.payload) === keyPayload,
+        );
+        if (!exists) {
+          this.actions.push({
+            step: action.step,
+            type: action.type,
+            payload: { ...action.payload },
+            origin: "scenario",
+            executed: false,
+          });
+        }
+      },
       setMeta: (key: string, value: unknown) => {
         this.meta.set(key, value);
       },
@@ -146,8 +232,15 @@ export class ScenarioRunner {
     this.ctx = ctx;
 
     this.scenario.setup(ctx);
+    this.syncEnvironmentFromSetup(world, ctx);
 
-    const measurements = this.scenario.measure(ctx, 0);
+    if (this.options.captureEvents) {
+      this.wireEventHandlers(world);
+    }
+
+    this.sceneRevision += 1;
+
+    const measurements = this.sampleAllMeasurements(ctx, 0);
     const invariants =
       this.scenario.checkInvariants?.(ctx, 0, measurements) ?? [];
     this.recordInvariants(invariants);
@@ -165,6 +258,252 @@ export class ScenarioRunner {
     };
   }
 
+  private syncEnvironmentFromSetup(world: World, ctx: ScenarioContext): void {
+    const p = ctx.params;
+    const gyMeta = ctx.getMeta<number>("gravityY");
+    const gy =
+      gyMeta !== undefined
+        ? gyMeta
+        : p.gravity !== undefined
+          ? Number(p.gravity)
+          : p.gravityEnabled === false
+            ? 0
+            : -9.81;
+    const hasKrbMeta = ctx.getMeta<boolean>("hasKrb");
+    const hasKrb =
+      hasKrbMeta !== undefined
+        ? hasKrbMeta
+        : p.hasKrb !== undefined
+          ? Boolean(p.hasKrb)
+          : true;
+    const velIters =
+      p.velocityIterations !== undefined
+        ? Math.round(Number(p.velocityIterations))
+        : 10;
+    const posIters =
+      p.positionIterations !== undefined
+        ? Math.round(Number(p.positionIterations))
+        : 4;
+    const airMeta = ctx.getMeta<{
+      density: number;
+      velocity: [number, number, number];
+    }>("air");
+    const airDensity =
+      airMeta?.density ??
+      (p.airDensity !== undefined ? Number(p.airDensity) : 0);
+    const airVel: [number, number, number] = airMeta?.velocity ?? [
+      p.windX !== undefined ? Number(p.windX) : 0,
+      p.windY !== undefined ? Number(p.windY) : 0,
+      p.windZ !== undefined ? Number(p.windZ) : 0,
+    ];
+
+    this.environmentState = {
+      gravity: [0, gy, 0],
+      hasKrb,
+      velocityIterations: velIters,
+      positionIterations: posIters,
+      water: world.waterPlane
+        ? {
+            surfacePoint: { ...world.waterPlane.surfacePoint },
+            normal: world.waterPlane.normal
+              ? { ...world.waterPlane.normal }
+              : { x: 0, y: 1, z: 0 },
+            density: world.waterPlane.density ?? 1000,
+            drag: world.waterPlane.drag ?? false,
+            velocity: world.waterPlane.velocity
+              ? { ...world.waterPlane.velocity }
+              : { x: 0, y: 0, z: 0 },
+          }
+        : null,
+      air: {
+        density: airDensity,
+        velocity: airVel,
+      },
+    };
+  }
+
+  private wireEventHandlers(world: World): void {
+    const maxEvents = this.options.maxEvents ?? 500;
+    world.iterateBodies((b) => {
+      if (b.type === BODY_TYPES.DYNAMIC_OBJECT) {
+        b.wantsEvents = true;
+      }
+    });
+
+    const pushEvent = (ev: PhysicsEventRecord) => {
+      if (this.events.length >= maxEvents) {
+        this.events.shift();
+      }
+      this.events.push(ev);
+    };
+
+    const addContact = (a: number, b: number) => {
+      let setA = this.activeContactSets.get(a);
+      if (!setA) {
+        setA = new Set();
+        this.activeContactSets.set(a, setA);
+      }
+      setA.add(b);
+      let setB = this.activeContactSets.get(b);
+      if (!setB) {
+        setB = new Set();
+        this.activeContactSets.set(b, setB);
+      }
+      setB.add(a);
+    };
+
+    const removeContact = (a: number, b: number) => {
+      this.activeContactSets.get(a)?.delete(b);
+      this.activeContactSets.get(b)?.delete(a);
+    };
+
+    world.onCollisionStart = (idA, idB, fixtureIdA, fixtureIdB, impulse) => {
+      const a = idA ?? -1;
+      const b = idB ?? -1;
+      if (idA !== undefined && idB !== undefined) {
+        addContact(idA, idB);
+      }
+      pushEvent({
+        step: this.currentStep + 1,
+        simTimeSec: (this.currentStep + 1) * this.config.dt,
+        type: "collisionStart",
+        bodyIdA: a,
+        bodyIdB: idB,
+        fixtureIdA,
+        fixtureIdB,
+        impulse,
+      });
+    };
+
+    world.onCollisionEnd = (idA, idB, fixtureIdA, fixtureIdB) => {
+      if (idA !== undefined && idB !== undefined) {
+        removeContact(idA, idB);
+      }
+      pushEvent({
+        step: this.currentStep + 1,
+        simTimeSec: (this.currentStep + 1) * this.config.dt,
+        type: "collisionEnd",
+        bodyIdA: idA ?? -1,
+        bodyIdB: idB,
+        fixtureIdA,
+        fixtureIdB,
+      });
+    };
+
+    world.onSleep = (idA) => {
+      pushEvent({
+        step: this.currentStep + 1,
+        simTimeSec: (this.currentStep + 1) * this.config.dt,
+        type: "sleep",
+        bodyIdA: idA ?? -1,
+      });
+    };
+
+    world.onWake = (idA) => {
+      pushEvent({
+        step: this.currentStep + 1,
+        simTimeSec: (this.currentStep + 1) * this.config.dt,
+        type: "wake",
+        bodyIdA: idA ?? -1,
+      });
+    };
+  }
+
+  private pruneContactBody(bodyId: number): void {
+    const partners = this.activeContactSets.get(bodyId);
+    if (partners) {
+      for (const other of partners) {
+        this.activeContactSets.get(other)?.delete(bodyId);
+      }
+      this.activeContactSets.delete(bodyId);
+    }
+  }
+
+  private executeScheduledActionsForStep(step: number): boolean {
+    if (!this.ctx || !this.world) return false;
+    let anyStructural = false;
+
+    for (const action of this.actions) {
+      if (action.step !== step || action.executed) continue;
+      action.executed = true;
+
+      const res = this.dispatcher.dispatch(this.ctx, action, {
+        captureEvents: Boolean(this.options.captureEvents),
+        onGravityChanged: (gx, gy, gz) => {
+          this.environmentState.gravity = [gx, gy, gz];
+        },
+        onWaterChanged: (water) => {
+          this.environmentState.water = water;
+        },
+        onAirChanged: (density, velocity) => {
+          this.environmentState.air = { density, velocity };
+        },
+        onKrbChanged: (enabled) => {
+          this.environmentState.hasKrb = enabled;
+        },
+        onSolverIterationsChanged: (vel, pos) => {
+          if (vel !== undefined) this.environmentState.velocityIterations = vel;
+          if (pos !== undefined) this.environmentState.positionIterations = pos;
+        },
+        getVisualHint: (bodyId) => this.visualHints.get(bodyId),
+      });
+
+      if (res.removedBodyId !== undefined) {
+        this.pruneContactBody(res.removedBodyId);
+      }
+
+      if (!res.handled && this.scenario.applyAction) {
+        this.scenario.applyAction(this.ctx, action);
+        if (action.origin === "user") {
+          this.referenceInvalidatedByActions = true;
+        }
+      } else if (res.mutated && action.origin === "user") {
+        this.referenceInvalidatedByActions = true;
+      }
+
+      if (res.structural) {
+        anyStructural = true;
+      }
+    }
+
+    if (anyStructural) {
+      this.sceneRevision += 1;
+    }
+    return anyStructural;
+  }
+
+  /**
+   * Flushes any unexecuted actions queued for the current step immediately
+   * (useful when paused so structural edits / parameter tweaks reflect immediately
+   * without double-executing on the next stepOnce()).
+   */
+  flushCurrentStepActions(): boolean {
+    if (!this.world || !this.ctx || this.disposed) return false;
+    const structural = this.executeScheduledActionsForStep(this.currentStep);
+    this.latestMeasurements = this.sampleAllMeasurements(
+      this.ctx,
+      this.currentStep,
+    );
+    return structural;
+  }
+
+  private sampleAllMeasurements(
+    ctx: ScenarioContext,
+    step: number,
+  ): Record<string, number> {
+    const base = this.scenario.measure(ctx, step);
+    if (this.pinnedMetrics.size === 0) return base;
+    const out: Record<string, number> = { ...base };
+    for (const pinned of this.pinnedMetrics.values()) {
+      out[pinned.key] = sampleBodyMetric(
+        ctx.world,
+        pinned.bodyId,
+        pinned.quantity,
+      );
+    }
+    return out;
+  }
+
   stepOnce(): StepSnapshot {
     if (!this.world || !this.ctx || this.disposed) {
       throw new Error("ScenarioRunner is not initialized or has been disposed.");
@@ -173,13 +512,7 @@ export class ScenarioRunner {
     const ctx = this.ctx;
     const world = this.world;
 
-    if (this.scenario.applyAction) {
-      for (const action of this.actions) {
-        if (action.step === this.currentStep) {
-          this.scenario.applyAction(ctx, action);
-        }
-      }
-    }
+    this.executeScheduledActionsForStep(this.currentStep);
 
     const t0 = nowMs();
     world.step();
@@ -187,7 +520,7 @@ export class ScenarioRunner {
 
     this.currentStep += 1;
     const step = this.currentStep;
-    const measurements = this.scenario.measure(ctx, step);
+    const measurements = this.sampleAllMeasurements(ctx, step);
     const invariants =
       this.scenario.checkInvariants?.(ctx, step, measurements) ?? [];
 
@@ -233,13 +566,40 @@ export class ScenarioRunner {
   enqueueAction(
     action: Omit<StepInputAction, "step"> & { step?: number },
   ): StepInputAction {
-    const scheduled: StepInputAction = {
+    const scheduled: InternalScheduledAction = {
       step: action.step ?? this.currentStep,
       type: action.type,
       payload: { ...action.payload },
+      origin: "user",
+      executed: false,
     };
     this.actions.push(scheduled);
-    return scheduled;
+    return {
+      step: scheduled.step,
+      type: scheduled.type,
+      payload: { ...scheduled.payload },
+    };
+  }
+
+  /**
+   * Resets to step 0 with the provided action list and deterministically steps
+   * forward to `targetStep`.
+   */
+  replayActions(actions: StepInputAction[], targetStep: number): RunSummary {
+    const safeTarget = Math.max(0, Math.trunc(targetStep));
+    this.actions = actions.map((a) => ({
+      step: a.step,
+      type: a.type,
+      payload: { ...a.payload },
+      origin: "user",
+      executed: false,
+    }));
+    this.init();
+    if (safeTarget > 0) {
+      return this.stepMany(safeTarget);
+    }
+    this.flushCurrentStepActions();
+    return this.getSummary();
   }
 
   reset(overrides?: ScenarioOverrides): StepSnapshot {
@@ -258,6 +618,8 @@ export class ScenarioRunner {
       step: a.step,
       type: a.type,
       payload: { ...a.payload },
+      origin: "user",
+      executed: false,
     }));
     return this.init();
   }
@@ -266,6 +628,98 @@ export class ScenarioRunner {
     if (this.disposed) return;
     this.teardownWorld();
     this.disposed = true;
+  }
+
+  // --- Pinned Body Metrics ---
+  pinBodyMetric(bodyId: number, quantity: BodyMetricQuantity): string {
+    const key = `body:${bodyId}.${quantity}`;
+    if (!this.pinnedMetrics.has(key)) {
+      const def = BODY_METRIC_DEFS[quantity];
+      this.pinnedMetrics.set(key, {
+        key,
+        bodyId,
+        quantity,
+        label: `Body #${bodyId} ${def.label}`,
+        unit: def.unit,
+      });
+    }
+    if (this.ctx) {
+      const val = sampleBodyMetric(this.ctx.world, bodyId, quantity);
+      this.latestMeasurements[key] = val;
+      const latestSample = this.telemetry.getLatest();
+      if (latestSample) {
+        latestSample.measurements[key] = val;
+      }
+    }
+    return key;
+  }
+
+  unpinBodyMetric(key: string): void {
+    this.pinnedMetrics.delete(key);
+    delete this.latestMeasurements[key];
+  }
+
+  getPinnedMetrics(): PinnedBodyMetric[] {
+    return Array.from(this.pinnedMetrics.values()).map((p) => ({ ...p }));
+  }
+
+  // --- Inspection & Environment ---
+  inspectBody(stableId: number): BodyInspectionSnapshot | null {
+    if (!this.world) return null;
+    return inspectBody(
+      this.world,
+      stableId,
+      this.getActiveContactPartners(),
+    );
+  }
+
+  getSceneRevision(): number {
+    return this.sceneRevision;
+  }
+
+  getActiveDragLine(): DragLineState | null {
+    return this.dispatcher.getActiveDragLine(this.ctx);
+  }
+
+  getEvents(): PhysicsEventRecord[] {
+    return this.events.map((e) => ({ ...e }));
+  }
+
+  getActiveContactPartners(): ReadonlyMap<number, number[]> {
+    const out = new Map<number, number[]>();
+    for (const [id, set] of this.activeContactSets.entries()) {
+      if (set.size > 0) {
+        out.set(id, Array.from(set).sort((a, b) => a - b));
+      }
+    }
+    return out;
+  }
+
+  getEnvironmentState(): EnvironmentState {
+    const w = this.environmentState.water;
+    return {
+      gravity: [...this.environmentState.gravity],
+      hasKrb: this.environmentState.hasKrb,
+      velocityIterations: this.environmentState.velocityIterations,
+      positionIterations: this.environmentState.positionIterations,
+      water: w
+        ? {
+            surfacePoint: { ...w.surfacePoint },
+            normal: w.normal ? { ...w.normal } : { x: 0, y: 1, z: 0 },
+            density: w.density,
+            drag: w.drag,
+            velocity: w.velocity ? { ...w.velocity } : { x: 0, y: 0, z: 0 },
+          }
+        : null,
+      air: {
+        density: this.environmentState.air.density,
+        velocity: [...this.environmentState.air.velocity],
+      },
+    };
+  }
+
+  isReferenceValid(): boolean {
+    return this.config.referenceValid && !this.referenceInvalidatedByActions;
   }
 
   getScenario(): ScenarioDefinition {
@@ -345,7 +799,7 @@ export class ScenarioRunner {
       seed: this.config.seed,
       dt: this.config.dt,
       steps: this.currentStep,
-      referenceValid: this.config.referenceValid,
+      referenceValid: this.isReferenceValid(),
       allInvariantsPassed:
         failed.length === 0 && invariants.every((inv) => inv.passed),
       finalMeasurements: { ...this.latestMeasurements },
@@ -398,7 +852,9 @@ export class ScenarioRunner {
       this.world = null;
     }
     this.ctx = null;
+    this.dispatcher.reset();
     this.visualHints.clear();
     this.meta.clear();
+    this.activeContactSets.clear();
   }
 }

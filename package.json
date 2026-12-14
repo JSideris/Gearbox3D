@@ -20,7 +20,7 @@
     "test:cpp:st": "make test-st -B",
     "test:ts": "jest --config jest.config.js",
     "test:wasm": "node scripts/wasm-smoke-test.mjs",
-    "test:site:unit": "node site/tests/phase1-headless.test.mjs",
+    "test:site:unit": "node site/tests/phase1-headless.test.mjs && node site/tests/phase2-headless.test.mjs",
     "test:site": "npm run typecheck:site && npm run build:site && npm run test:site:unit && SMOKE_AUTO_SERVE=1 node site/smoke.cjs",
     "test": "npm run test:cpp && npm run test:ts && npm run test:wasm",
     "bench:cpp": "make benchmark -B",

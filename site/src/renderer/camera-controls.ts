@@ -1,12 +1,17 @@
 import type { CameraPreset } from "../scenarios/types.js";
 import type {
   DomResourceCounts,
+  InteractionMode,
   PickResult,
   ViewportThreeModule,
 } from "./types.js";
 
 const MIN_PITCH = 0.05;
 const MAX_PITCH = 1.45;
+const MIN_DISTANCE = 2.0;
+const MAX_DISTANCE = 80.0;
+const MIN_ORTHO_HEIGHT = 2.5;
+const MAX_ORTHO_HEIGHT = 40.0;
 const DRAG_SENSITIVITY = 0.009;
 const TAP_PICK_THRESHOLD_PX = 5;
 const KEY_ORBIT_STEP = 0.12;
@@ -15,15 +20,24 @@ interface ListenerEntry {
   target: EventTarget;
   type: string;
   handler: EventListenerOrEventListenerObject;
+  options?: boolean | AddEventListenerOptions;
 }
 
 export interface ViewportCameraControlsOptions {
   THREE: ViewportThreeModule;
   canvas: HTMLCanvasElement | null;
   enablePointerControls?: boolean;
+  interactionMode?: InteractionMode;
   onResize?: (width: number, height: number) => void;
   getPickableObjects: () => readonly any[];
   onPickBody?: (hit: PickResult) => void;
+  onDragStart?: (hit: PickResult) => boolean | void;
+  onDragMove?: (worldPoint: { x: number; y: number; z: number }) => void;
+  onDragEnd?: () => void;
+  onCanvasClickPoint?: (
+    worldPoint: { x: number; y: number; z: number },
+    hit: PickResult | null,
+  ) => void;
   onVisibilityChange?: (visible: boolean) => void;
   onCameraDirty?: () => void;
 }
@@ -34,12 +48,20 @@ export class ViewportCameraControls {
   private readonly onResize?: (width: number, height: number) => void;
   private readonly getPickableObjects: () => readonly any[];
   private readonly onPickBody?: (hit: PickResult) => void;
+  private readonly onDragStart?: (hit: PickResult) => boolean | void;
+  private readonly onDragMove?: (worldPoint: { x: number; y: number; z: number }) => void;
+  private readonly onDragEnd?: () => void;
+  private readonly onCanvasClickPoint?: (
+    worldPoint: { x: number; y: number; z: number },
+    hit: PickResult | null,
+  ) => void;
   private readonly onVisibilityChange?: (visible: boolean) => void;
   private readonly onCameraDirty?: () => void;
 
   private readonly perspectiveCamera: any;
   private readonly orthoCamera: any;
   private activeCamera: any;
+  private interactionMode: InteractionMode = "orbit";
   private cameraPreset: CameraPreset = {
     id: "default",
     label: "Default",
@@ -64,9 +86,14 @@ export class ViewportCameraControls {
   constructor(options: ViewportCameraControlsOptions) {
     this.THREE = options.THREE;
     this.canvas = options.canvas;
+    this.interactionMode = options.interactionMode ?? "orbit";
     this.onResize = options.onResize;
     this.getPickableObjects = options.getPickableObjects;
     this.onPickBody = options.onPickBody;
+    this.onDragStart = options.onDragStart;
+    this.onDragMove = options.onDragMove;
+    this.onDragEnd = options.onDragEnd;
+    this.onCanvasClickPoint = options.onCanvasClickPoint;
     this.onVisibilityChange = options.onVisibilityChange;
     this.onCameraDirty = options.onCameraDirty;
 
@@ -80,13 +107,63 @@ export class ViewportCameraControls {
     }
   }
 
+  setInteractionMode(mode: InteractionMode): void {
+    this.interactionMode = mode;
+  }
+
+  getInteractionMode(): InteractionMode {
+    return this.interactionMode;
+  }
+
   private addListener(
     target: EventTarget,
     type: string,
     handler: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
   ): void {
-    target.addEventListener(type, handler);
-    this.listeners.push({ target, type, handler });
+    target.addEventListener(type, handler, options);
+    this.listeners.push({ target, type, handler, options });
+  }
+
+  private intersectPointerWithPlane(
+    clientX: number,
+    clientY: number,
+    planePoint: [number, number, number],
+    planeNormal: [number, number, number],
+  ): { x: number; y: number; z: number } | null {
+    if (!this.canvas || !this.THREE.Raycaster) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    const ray = new this.THREE.Raycaster();
+    ray.setFromCamera(
+      {
+        x: (2 * (clientX - rect.left)) / rect.width - 1,
+        y: 1 - (2 * (clientY - rect.top)) / rect.height,
+      },
+      this.activeCamera,
+    );
+
+    const o = ray.ray?.origin;
+    const d = ray.ray?.direction;
+    if (!o || !d) return null;
+
+    const denom =
+      d.x * planeNormal[0] + d.y * planeNormal[1] + d.z * planeNormal[2];
+    if (Math.abs(denom) < 1e-6) return null;
+
+    const t =
+      ((planePoint[0] - o.x) * planeNormal[0] +
+        (planePoint[1] - o.y) * planeNormal[1] +
+        (planePoint[2] - o.z) * planeNormal[2]) /
+      denom;
+    if (t < 0 || !Number.isFinite(t)) return null;
+
+    return {
+      x: o.x + d.x * t,
+      y: o.y + d.y * t,
+      z: o.z + d.z * t,
+    };
   }
 
   private attachDomControls(canvas: HTMLCanvasElement): void {
@@ -108,40 +185,140 @@ export class ViewportCameraControls {
       this.observers.add(io);
     }
 
-    let drag: { x: number; y: number; yaw: number; pitch: number } | null =
+    let orbitDrag: { x: number; y: number; yaw: number; pitch: number } | null =
       null;
+    let bodyDrag: {
+      planePoint: [number, number, number];
+      planeNormal: [number, number, number];
+    } | null = null;
 
     this.addListener(canvas, "pointerdown", (ev) => {
       const e = ev as PointerEvent;
       canvas.setPointerCapture?.(e.pointerId);
-      drag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch };
+
+      if (this.interactionMode === "drag" && this.onDragStart) {
+        const hit = this.pickBody(e.clientX, e.clientY);
+        if (hit) {
+          const accepted = this.onDragStart(hit);
+          if (accepted !== false) {
+            // Camera-facing plane through the hit point
+            const camPos = this.activeCamera.position;
+            const nx = camPos.x - this.target[0];
+            const ny = camPos.y - this.target[1];
+            const nz = camPos.z - this.target[2];
+            const len = Math.hypot(nx, ny, nz) || 1;
+            bodyDrag = {
+              planePoint: [hit.point.x, hit.point.y, hit.point.z],
+              planeNormal: [nx / len, ny / len, nz / len],
+            };
+            orbitDrag = null;
+            return;
+          }
+        }
+      }
+
+      orbitDrag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch };
     });
 
     this.addListener(canvas, "pointermove", (ev) => {
-      if (!drag) return;
       const e = ev as PointerEvent;
-      this.yaw = drag.yaw - (e.clientX - drag.x) * DRAG_SENSITIVITY;
+      if (bodyDrag) {
+        const pt = this.intersectPointerWithPlane(
+          e.clientX,
+          e.clientY,
+          bodyDrag.planePoint,
+          bodyDrag.planeNormal,
+        );
+        if (pt) {
+          this.onDragMove?.(pt);
+          this.onCameraDirty?.();
+        }
+        return;
+      }
+
+      if (!orbitDrag) return;
+      this.yaw = orbitDrag.yaw - (e.clientX - orbitDrag.x) * DRAG_SENSITIVITY;
       this.pitch = Math.max(
         MIN_PITCH,
-        Math.min(MAX_PITCH, drag.pitch + (e.clientY - drag.y) * DRAG_SENSITIVITY),
+        Math.min(
+          MAX_PITCH,
+          orbitDrag.pitch + (e.clientY - orbitDrag.y) * DRAG_SENSITIVITY,
+        ),
       );
       this.updateTransform();
       this.onCameraDirty?.();
     });
 
     this.addListener(canvas, "pointercancel", () => {
-      drag = null;
+      if (bodyDrag) {
+        bodyDrag = null;
+        this.onDragEnd?.();
+      }
+      orbitDrag = null;
     });
 
     this.addListener(canvas, "pointerup", (ev) => {
-      if (!drag) return;
       const e = ev as PointerEvent;
-      const dist = Math.hypot(e.clientX - drag.x, e.clientY - drag.y);
-      drag = null;
+      if (bodyDrag) {
+        bodyDrag = null;
+        this.onDragEnd?.();
+        return;
+      }
+      if (!orbitDrag) return;
+      const dist = Math.hypot(e.clientX - orbitDrag.x, e.clientY - orbitDrag.y);
+      orbitDrag = null;
       if (dist > TAP_PICK_THRESHOLD_PX) return;
+
       const hit = this.pickBody(e.clientX, e.clientY);
+      if (
+        (this.interactionMode === "spawn" ||
+          this.interactionMode === "impulse" ||
+          this.interactionMode === "torque") &&
+        this.onCanvasClickPoint
+      ) {
+        const worldPoint =
+          hit?.point ??
+          this.intersectPointerWithPlane(
+            e.clientX,
+            e.clientY,
+            [this.target[0], Math.max(0.5, this.target[1]), this.target[2]],
+            [0, 1, 0],
+          ) ?? {
+            x: this.target[0],
+            y: Math.max(1.5, this.target[1]),
+            z: this.target[2],
+          };
+        this.onCanvasClickPoint(worldPoint, hit);
+        return;
+      }
+
       if (hit) this.onPickBody?.(hit);
     });
+
+    this.addListener(
+      canvas,
+      "wheel",
+      (ev) => {
+        const e = ev as WheelEvent;
+        e.preventDefault();
+        const factor = Math.exp(e.deltaY * 0.0012);
+        if (this.activeCamera === this.orthoCamera) {
+          this.orthoHeight = Math.max(
+            MIN_ORTHO_HEIGHT,
+            Math.min(MAX_ORTHO_HEIGHT, this.orthoHeight * factor),
+          );
+          this.updateProjection();
+        } else {
+          this.distance = Math.max(
+            MIN_DISTANCE,
+            Math.min(MAX_DISTANCE, this.distance * factor),
+          );
+          this.updateTransform();
+        }
+        this.onCameraDirty?.();
+      },
+      { passive: false },
+    );
 
     this.addListener(canvas, "keydown", (ev) => {
       const e = ev as KeyboardEvent;
@@ -192,7 +369,7 @@ export class ViewportCameraControls {
     const dy = preset.position[1] - preset.target[1];
     const dz = preset.position[2] - preset.target[2];
     const dist = Math.hypot(dx, dy, dz) || 12;
-    this.distance = dist;
+    this.distance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, dist));
     this.pitch = Math.max(
       MIN_PITCH,
       Math.min(MAX_PITCH, Math.asin(Math.max(-1, Math.min(1, dy / dist)))),
@@ -210,8 +387,18 @@ export class ViewportCameraControls {
     this.updateTransform();
   }
 
+  setTarget(x: number, y: number, z: number): void {
+    this.target[0] = x;
+    this.target[1] = y;
+    this.target[2] = z;
+    this.updateTransform();
+  }
+
   setOrthoHeight(height: number): void {
-    this.orthoHeight = height;
+    this.orthoHeight = Math.max(
+      MIN_ORTHO_HEIGHT,
+      Math.min(MAX_ORTHO_HEIGHT, height),
+    );
     this.updateProjection();
   }
 
@@ -321,8 +508,8 @@ export class ViewportCameraControls {
     }
     this.observers.clear();
 
-    for (const { target, type, handler } of this.listeners) {
-      target.removeEventListener(type, handler);
+    for (const { target, type, handler, options } of this.listeners) {
+      target.removeEventListener(type, handler, options);
     }
     this.listeners.length = 0;
   }

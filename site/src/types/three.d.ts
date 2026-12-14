@@ -9,6 +9,7 @@ declare module "three" {
   export class Color {
     constructor(color?: number | string);
     setHex(hex: number): this;
+    setRGB(r: number, g: number, b: number): this;
     getHex(): number;
   }
 

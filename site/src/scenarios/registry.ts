@@ -1,9 +1,20 @@
+import { disappearingFloorScenario } from "./disappearing-floor.js";
+import { floatingHullScenario } from "./floating-hull.js";
+import { gliderScenario } from "./glider.js";
 import {
   boxTowerScenario,
   sphereDropScenario,
   zeroGravityScenario,
 } from "./home-scenes.js";
+import { interactiveSandboxScenario } from "./interactive-sandbox.js";
+import { loadedSpringScenario } from "./loaded-spring.js";
 import { sevenBoxStackScenario } from "./seven-box-stack.js";
+import {
+  jointsShowcaseScenario,
+  terrainAndShapesScenario,
+} from "./showcase-migrated.js";
+import { spinningObliqueBounceScenario } from "./spinning-oblique-bounce.js";
+import { triangleSeamTraversalScenario } from "./triangle-seam-traversal.js";
 import type {
   ParameterSpec,
   ParameterValue,
@@ -14,7 +25,16 @@ import type {
 } from "./types.js";
 
 const REGISTERED_SCENARIOS: ScenarioDefinition[] = [
+  interactiveSandboxScenario,
   sevenBoxStackScenario,
+  spinningObliqueBounceScenario,
+  triangleSeamTraversalScenario,
+  loadedSpringScenario,
+  disappearingFloorScenario,
+  floatingHullScenario,
+  gliderScenario,
+  jointsShowcaseScenario,
+  terrainAndShapesScenario,
   zeroGravityScenario,
   boxTowerScenario,
   sphereDropScenario,

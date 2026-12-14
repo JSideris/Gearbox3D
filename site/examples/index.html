@@ -7,7 +7,7 @@
     <title>Examples — Gearbox3D</title>
     <meta
       name="description"
-      content="Interactive Gearbox3D scenarios powered by the shared scenario registry, unified Three.js renderer, and telemetry recorder."
+      content="Interactive Gearbox3D Examples Workbench with live physics inspection, manipulation tools, charts, embedded source code, and headless parity."
     />
     <link rel="icon" href="../mark.svg" />
     <link rel="stylesheet" href="../style.css" />
@@ -42,88 +42,271 @@
         >
       </div>
     </header>
-    <main class="wrap page-main">
-      <div class="page-head">
-        <div>
-          <div class="label">Scenario runner</div>
-          <h1 class="page-title" id="ex-title">Examples</h1>
-          <p id="ex-summary">
-            Run versioned Gearbox3D scenarios identically in the browser and
-            headless Node, switch render modes live, and export telemetry CSV.
-          </p>
-        </div>
-        <div class="runtime-meta">
-          <span class="badge" id="ex-runtime">Initializing…</span>
-        </div>
+
+    <main class="ex-page-main">
+      <div id="ex-banner" class="status-banner ex-banner-wrap" role="status" hidden></div>
+
+      <div id="ex-drawer-backdrop" class="ex-drawer-backdrop" hidden></div>
+
+      <div class="ex-workbench" id="ex-workbench">
+        <!-- Left Category Sidebar -->
+        <aside class="ex-sidebar" id="ex-sidebar" aria-label="Scenario browser">
+          <div class="ex-panel-head">
+            <h2>Scenarios</h2>
+            <button
+              type="button"
+              class="pill-btn btn-xs ex-drawer-close"
+              id="ex-close-sidebar"
+              aria-label="Close scenarios drawer"
+            >
+              Close
+            </button>
+          </div>
+          <div class="ex-sidebar-search">
+            <input
+              id="ex-search"
+              type="search"
+              placeholder="Search scenes, tags, physics…"
+              aria-label="Search scenarios"
+            />
+          </div>
+          <div id="ex-categories" class="ex-categories" role="group" aria-label="Filter by category"></div>
+          <div id="ex-scenario-list" class="ex-scenario-list"></div>
+          <label class="sr-only">
+            Scenario selector
+            <select id="ex-scene" aria-label="Select scenario"></select>
+          </label>
+        </aside>
+
+        <!-- Central Viewport + Controls + Lower Tabbed Workspace -->
+        <section class="ex-center" aria-label="Interactive simulation workspace">
+          <div class="ex-header-strip">
+            <div class="ex-header-titles">
+              <div class="ex-mobile-toggles">
+                <button
+                  type="button"
+                  class="pill-btn btn-xs"
+                  id="ex-toggle-sidebar"
+                  aria-expanded="false"
+                  aria-controls="ex-sidebar"
+                >
+                  Scenes
+                </button>
+                <button
+                  type="button"
+                  class="pill-btn btn-xs"
+                  id="ex-toggle-inspector"
+                  aria-expanded="false"
+                  aria-controls="ex-inspector"
+                >
+                  Inspector
+                </button>
+              </div>
+              <h1 class="ex-title" id="ex-title">Examples</h1>
+              <p class="ex-summary" id="ex-summary">
+                Run versioned Gearbox3D scenarios identically in the browser and headless Node.
+              </p>
+            </div>
+            <div class="ex-header-badges">
+              <span class="badge" id="ex-ref-badge">Reference Valid</span>
+              <span class="badge" id="ex-runtime">Initializing…</span>
+              <button
+                type="button"
+                class="pill-btn btn-xs"
+                id="ex-collapse-inspector"
+                aria-expanded="true"
+                title="Collapse or expand inspector panel"
+              >
+                Hide Inspector
+              </button>
+            </div>
+          </div>
+
+          <!-- Scenario Config & Playback Controls -->
+          <div class="ex-toolbar" role="region" aria-label="Scenario and playback controls">
+            <div class="ex-toolbar-row">
+              <label class="field">
+                <span>Preset</span>
+                <select id="ex-preset" aria-label="Select preset"></select>
+              </label>
+              <label class="field field-seed">
+                <span>Seed</span>
+                <div class="seed-group">
+                  <input id="ex-seed" type="number" min="0" step="1" value="1" />
+                  <button
+                    type="button"
+                    class="pill-btn btn-xs"
+                    id="ex-randomize-seed"
+                    title="Randomize seed and reset"
+                  >
+                    Random
+                  </button>
+                </div>
+              </label>
+              <label class="field">
+                <span>Camera</span>
+                <select id="ex-camera-preset" aria-label="Select camera preset"></select>
+              </label>
+              <div class="mode-tabs" role="group" aria-label="Render mode">
+                <button type="button" data-mode="showcase" aria-pressed="false">
+                  Showcase
+                </button>
+                <button type="button" data-mode="interactive" aria-pressed="true">
+                  Interactive
+                </button>
+                <button type="button" data-mode="debug" aria-pressed="false">
+                  Debug
+                </button>
+              </div>
+              <button type="button" class="pill-btn btn-xs" id="ex-copy-link">
+                Copy Link
+              </button>
+            </div>
+
+            <div class="ex-toolbar-row">
+              <div class="playback-group" role="group" aria-label="Playback">
+                <button type="button" class="pill-btn pill-primary" id="ex-play" aria-pressed="true">
+                  Pause
+                </button>
+                <button type="button" class="pill-btn" id="ex-step1">+1</button>
+                <button type="button" class="pill-btn" id="ex-step10">+10</button>
+                <button type="button" class="pill-btn" id="ex-step100">+100</button>
+                <select id="ex-speed" class="speed-select" aria-label="Simulation playback speed">
+                  <option value="0.1">0.1×</option>
+                  <option value="0.25">0.25×</option>
+                  <option value="0.5">0.5×</option>
+                  <option value="1" selected>1×</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                </select>
+                <button type="button" class="pill-btn" id="ex-reset">Reset</button>
+              </div>
+
+              <div class="tool-group" role="group" aria-label="Manipulation tools">
+                <div class="mode-tabs">
+                  <button type="button" data-tool="orbit" aria-pressed="true">Orbit</button>
+                  <button type="button" data-tool="drag" aria-pressed="false">Drag</button>
+                  <button type="button" data-tool="impulse" aria-pressed="false">Impulse</button>
+                  <button type="button" data-tool="torque" aria-pressed="false">Torque</button>
+                  <button type="button" data-tool="spawn" aria-pressed="false">Spawn</button>
+                </div>
+                <label class="field-inline" title="Impulse / torque magnitude">
+                  <span>Strength</span>
+                  <input id="ex-tool-strength" type="number" min="0.5" max="100" step="0.5" value="6" />
+                </label>
+                <select id="ex-spawn-shape" class="speed-select" aria-label="Spawn shape">
+                  <option value="box">Box</option>
+                  <option value="sphere">Sphere</option>
+                  <option value="capsule">Capsule</option>
+                  <option value="cylinder">Cylinder</option>
+                </select>
+                <button type="button" class="pill-btn btn-xs" id="ex-spawn-now">+ Spawn</button>
+              </div>
+
+              <div class="view-group">
+                <button type="button" class="pill-btn btn-xs" id="ex-follow" aria-pressed="false">
+                  Follow
+                </button>
+                <button type="button" class="pill-btn btn-xs" id="ex-fullscreen" aria-pressed="false">
+                  Fullscreen
+                </button>
+              </div>
+            </div>
+
+            <div class="overlay-toggles">
+              <label><input type="checkbox" id="ex-axes" /> Axes</label>
+              <label><input type="checkbox" id="ex-wireframe" /> Wireframe</label>
+              <label><input type="checkbox" id="ex-joints" checked /> Joints</label>
+              <label><input type="checkbox" id="ex-water" checked /> Water</label>
+              <label><input type="checkbox" id="ex-sleep-tint" checked /> Sleep tint</label>
+              <label><input type="checkbox" id="ex-grid" checked /> Grid</label>
+            </div>
+          </div>
+
+          <!-- 3D Viewport Stage -->
+          <div class="ex-stage" id="ex-stage">
+            <div class="telemetry">
+              <b id="ex-status">Loading</b>
+            </div>
+            <button
+              type="button"
+              class="pill-btn btn-xs ex-exit-fs"
+              id="ex-exit-fullscreen"
+              hidden
+            >
+              Exit Fullscreen (Esc)
+            </button>
+            <canvas
+              id="ex-canvas"
+              tabindex="0"
+              aria-label="Interactive physics viewport. Drag to orbit, scroll to zoom, or use arrow keys."
+            ></canvas>
+          </div>
+
+          <!-- Live Telemetry Strip -->
+          <div id="ex-telemetry" class="telemetry-strip ex-telemetry-compact" aria-label="Live telemetry"></div>
+
+          <!-- Invariants Verdict Card (explicitly separated from history charts) -->
+          <section class="ex-invariants-card" aria-label="Scenario invariants">
+            <div class="ex-card-head">
+              <h2>Invariants Verdict</h2>
+              <span id="ex-inv-summary" class="badge">Evaluating…</span>
+            </div>
+            <div id="ex-invariants" class="invariants-list"></div>
+          </section>
+
+          <!-- Lower Tabbed Workspace: Charts | Source | Timeline | Events -->
+          <section class="ex-lower-tabs" aria-label="Analysis panels">
+            <div class="tab-bar" role="tablist">
+              <button type="button" role="tab" data-tab="charts" aria-selected="true">
+                Charts
+              </button>
+              <button type="button" role="tab" data-tab="source" aria-selected="false">
+                Source
+              </button>
+              <button type="button" role="tab" data-tab="timeline" aria-selected="false">
+                Timeline
+              </button>
+              <button type="button" role="tab" data-tab="events" aria-selected="false">
+                Events
+              </button>
+            </div>
+            <div class="tab-panels">
+              <div id="ex-tab-charts" class="tab-panel" data-panel="charts"></div>
+              <div id="ex-tab-source" class="tab-panel" data-panel="source" hidden></div>
+              <div id="ex-tab-timeline" class="tab-panel" data-panel="timeline" hidden></div>
+              <div id="ex-tab-events" class="tab-panel" data-panel="events" hidden></div>
+            </div>
+          </section>
+        </section>
+
+        <!-- Collapsible Right Body & World Inspector -->
+        <aside class="ex-inspector" id="ex-inspector" aria-label="Body and world inspector">
+          <div class="ex-panel-head">
+            <h2>Inspector</h2>
+            <button
+              type="button"
+              class="pill-btn btn-xs ex-drawer-close"
+              id="ex-close-inspector"
+              aria-label="Close inspector drawer"
+            >
+              Close
+            </button>
+          </div>
+          <div class="mode-tabs ex-insp-tabs" role="tablist" aria-label="Inspector sections">
+            <button type="button" role="tab" data-insp-tab="body" aria-selected="true" aria-pressed="true">
+              Selected Body
+            </button>
+            <button type="button" role="tab" data-insp-tab="world" aria-selected="false" aria-pressed="false">
+              Scenario &amp; World
+            </button>
+          </div>
+          <div id="ex-body-inspector" class="insp-tab-body" data-insp-panel="body"></div>
+          <div id="ex-world-controls" class="insp-tab-body" data-insp-panel="world" hidden></div>
+        </aside>
       </div>
-
-      <div id="ex-banner" class="status-banner" role="status" hidden></div>
-
-      <section class="workbench-bar" aria-label="Scenario controls">
-        <label class="field">
-          <span>Scenario</span>
-          <select id="ex-scene" aria-label="Select scenario"></select>
-        </label>
-        <label class="field">
-          <span>Preset</span>
-          <select id="ex-preset" aria-label="Select preset"></select>
-        </label>
-        <label class="field field-small">
-          <span>Seed</span>
-          <input id="ex-seed" type="number" min="0" step="1" value="1" />
-        </label>
-        <div class="mode-tabs" role="group" aria-label="Render mode">
-          <button type="button" data-mode="showcase" aria-pressed="false">
-            Showcase
-          </button>
-          <button type="button" data-mode="interactive" aria-pressed="true">
-            Interactive
-          </button>
-          <button type="button" data-mode="debug" aria-pressed="false">
-            Debug
-          </button>
-        </div>
-        <div class="playback-group">
-          <button type="button" class="pill-btn" id="ex-play">Pause</button>
-          <button type="button" class="pill-btn" id="ex-step1">Step +1</button>
-          <button type="button" class="pill-btn" id="ex-step10">
-            Step +10
-          </button>
-          <button type="button" class="pill-btn" id="ex-reset">Reset</button>
-          <button type="button" class="pill-btn" id="ex-csv">Export CSV</button>
-        </div>
-        <div class="overlay-toggles">
-          <label><input type="checkbox" id="ex-axes" /> Body axes</label>
-          <label><input type="checkbox" id="ex-wireframe" /> Wireframe</label>
-        </div>
-      </section>
-
-      <section class="ex-stage">
-        <div class="telemetry">
-          <b id="ex-status">Loading</b>
-        </div>
-        <canvas
-          id="ex-canvas"
-          tabindex="0"
-          aria-label="Interactive physics viewport. Drag or use arrow keys to orbit. Click to apply an impulse."
-        ></canvas>
-      </section>
-
-      <section class="panel-block" aria-label="Live telemetry">
-        <h2>Telemetry</h2>
-        <div id="ex-telemetry" class="telemetry-strip"></div>
-      </section>
-
-      <section class="panel-block" aria-label="Scenario measurements">
-        <h2>Physical Measurements</h2>
-        <div id="ex-metrics" class="metrics-grid"></div>
-      </section>
-
-      <section class="panel-block" aria-label="Scenario invariants">
-        <h2>Invariants</h2>
-        <div id="ex-invariants" class="invariants-list"></div>
-      </section>
     </main>
+
     <footer class="wrap">
       <a class="brand" data-home-link href="../"
         ><img width="26" src="../mark.svg" alt="" />Gearbox3D</a

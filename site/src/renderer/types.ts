@@ -2,6 +2,13 @@ import type { ThreeLike } from "../../../typescript/src/DebugRenderer.js";
 
 export type RenderMode = "showcase" | "interactive" | "debug";
 
+export type InteractionMode =
+  | "orbit"
+  | "drag"
+  | "impulse"
+  | "torque"
+  | "spawn";
+
 export interface TrackedResourceCounts {
   geometries: number;
   materials: number;
@@ -33,6 +40,16 @@ export interface ViewportOverlays {
   showWater?: boolean;
   showJoints?: boolean;
   grid?: boolean;
+  sleepingState?: boolean;
+  queryHits?: boolean;
+  selectionHighlight?: boolean;
+}
+
+export interface QueryVisuals {
+  segments?: Array<
+    [[number, number, number], [number, number, number]]
+  >;
+  points?: Array<[number, number, number]>;
 }
 
 export interface ViewportThreeModule extends ThreeLike {
@@ -97,4 +114,12 @@ export interface ViewportRendererOptions {
   onPickBody?: (hit: PickResult) => void;
   onVisibilityChange?: (visible: boolean) => void;
   onCameraDirty?: () => void;
+  interactionMode?: InteractionMode;
+  onDragStart?: (hit: PickResult) => boolean | void;
+  onDragMove?: (worldPoint: { x: number; y: number; z: number }) => void;
+  onDragEnd?: () => void;
+  onCanvasClickPoint?: (
+    worldPoint: { x: number; y: number; z: number },
+    hit: PickResult | null,
+  ) => void;
 }

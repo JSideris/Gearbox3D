@@ -156,6 +156,20 @@ export const sevenBoxStackScenario: ScenarioDefinition = {
       },
       isReference: false,
     },
+    {
+      id: "heavy-top",
+      label: "Heavy Top (5× mass ratio)",
+      description:
+        "Increases top-to-base density ratio to 5× to stress contact mass-ratio conditioning.",
+      seed: 1,
+      dt: 1 / 60,
+      targetSteps: 300,
+      params: {
+        ...DEFAULT_PARAMS,
+        massRatio: 5.0,
+      },
+      isReference: false,
+    },
   ],
 
   camera: {

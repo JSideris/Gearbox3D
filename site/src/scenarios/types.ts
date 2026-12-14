@@ -99,7 +99,8 @@ export interface VisualHint {
     | "cylinder"
     | "hull"
     | "mesh"
-    | "heightfield";
+    | "heightfield"
+    | "compound";
   size?: [number, number, number];
   radius?: number;
   halfHeight?: number;
@@ -115,6 +116,8 @@ export interface ScenarioContext {
   dt: number;
   params: Record<string, ParameterValue>;
   registerVisual(hint: VisualHint): void;
+  unregisterVisual(bodyId: number): void;
+  scheduleScenarioAction(action: StepInputAction): void;
   setMeta(key: string, value: unknown): void;
   getMeta<T = unknown>(key: string): T | undefined;
 }

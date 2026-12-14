@@ -57,6 +57,21 @@ export interface GearboxSiteTestHook {
     observers: number;
   };
   dispose(): void;
+  // Additive Phase 2 inspection & workbench hooks
+  listScenarioIds?(): string[];
+  inspectBody?(bodyId: number): unknown;
+  getActions?(): Array<{ step: number; type: string; payload: Record<string, unknown> }>;
+  getEvents?(): Array<{
+    step: number;
+    simTimeSec: number;
+    type: string;
+    bodyIdA: number;
+    bodyIdB?: number;
+    impulse?: number;
+  }>;
+  selectBody?(bodyId: number | null): void;
+  getSelectedBodyId?(): number | null;
+  isReferenceValid?(): boolean;
 }
 
 declare global {

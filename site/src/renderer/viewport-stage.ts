@@ -7,6 +7,7 @@ import type {
 } from "./types.js";
 
 const PALETTE_HEX = [0xff4b06, 0x252832, 0xe2e4e7];
+const SLEEPING_TINT_HEX = 0x7b8ea3;
 
 export interface ViewportStageOptions {
   THREE: ViewportThreeModule;
@@ -32,6 +33,7 @@ export class ViewportStage {
 
   sharedCubeGeometry: any;
   sharedSphereGeometry: any;
+  sleepingMaterial: any;
   private paletteMaterials: any[] = [];
   private gridHelper: any | null = null;
   private envRenderTarget: any | null = null;
@@ -131,7 +133,12 @@ export class ViewportStage {
     const T = this.THREE;
 
     // PMREM environment (showcase polish)
-    if (T.PMREMGenerator && this.RoomEnvironment && this.ownsRenderer && this.canvas) {
+    if (
+      T.PMREMGenerator &&
+      this.RoomEnvironment &&
+      this.ownsRenderer &&
+      this.canvas
+    ) {
       try {
         const pmrem = new T.PMREMGenerator(this.renderer);
         const room = new this.RoomEnvironment();
@@ -158,10 +165,10 @@ export class ViewportStage {
       sun.castShadow = true;
       if (sun.shadow?.camera) {
         Object.assign(sun.shadow.camera, {
-          left: -8,
-          right: 8,
-          bottom: -8,
-          top: 8,
+          left: -12,
+          right: 12,
+          bottom: -12,
+          top: 12,
         });
       }
       sun.shadow?.mapSize?.set(1024, 1024);
@@ -219,16 +226,48 @@ export class ViewportStage {
         }),
       ),
     );
+    this.sleepingMaterial = this.trackSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: SLEEPING_TINT_HEX,
+        roughness: 0.55,
+        metalness: 0.08,
+      }),
+    );
   }
 
-  resolveMaterial(colorHex?: number, colorIndex = 0): any {
-    if (colorHex !== undefined) {
+  resolveMaterial(
+    colorHex?: number,
+    colorIndex = 0,
+    extra?: { flatShading?: boolean; doubleSide?: boolean; wireframe?: boolean; transparent?: boolean; opacity?: number },
+  ): any {
+    const needsCustom =
+      colorHex !== undefined ||
+      Boolean(extra?.flatShading) ||
+      Boolean(extra?.doubleSide) ||
+      Boolean(extra?.wireframe) ||
+      Boolean(extra?.transparent);
+
+    if (needsCustom) {
+      const len = this.paletteMaterials.length || PALETTE_HEX.length;
+      const baseColor =
+        colorHex ??
+        PALETTE_HEX[((colorIndex % len) + len) % len];
+      const params: Record<string, unknown> = {
+        color: baseColor,
+        roughness: extra?.flatShading ? 0.52 : 0.29,
+        metalness: extra?.flatShading ? 0.08 : 0.12,
+      };
+      if (extra?.flatShading) params.flatShading = true;
+      if (extra?.doubleSide && this.THREE.DoubleSide !== undefined) {
+        params.side = this.THREE.DoubleSide;
+      }
+      if (extra?.wireframe) params.wireframe = true;
+      if (extra?.transparent) {
+        params.transparent = true;
+        params.opacity = extra.opacity ?? 0.35;
+      }
       return this.trackSceneMaterial(
-        new this.THREE.MeshStandardMaterial({
-          color: colorHex,
-          roughness: 0.29,
-          metalness: 0.12,
-        }),
+        new this.THREE.MeshStandardMaterial(params),
       );
     }
     const len = this.paletteMaterials.length;
@@ -244,7 +283,7 @@ export class ViewportStage {
     this.litGroup.visible = !isDebug;
     this.interactiveGroup.visible = isInteractive && overlays.grid;
     this.debugRoot.visible = isDebug;
-    this.overlayGroup.visible = overlays.bodyAxes;
+    this.overlayGroup.visible = true;
   }
 
   setSize(width: number, height: number): void {
@@ -297,6 +336,7 @@ export class ViewportStage {
     this.sharedTextures.clear();
 
     this.paletteMaterials = [];
+    this.sleepingMaterial = null;
 
     if (this.ownsRenderer) {
       this.renderer.dispose?.();

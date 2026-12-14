@@ -10,11 +10,19 @@ import {
   listScenarios,
   resolveScenarioConfig,
 } from "../scenarios/registry.js";
+import type { ParameterValue } from "../scenarios/types.js";
 import { TelemetryRecorder } from "../telemetry/telemetry-recorder.js";
+import {
+  BODY_METRIC_DEFS,
+  inspectBody,
+  resolveBodyByStableId,
+  sampleBodyMetric,
+} from "./body-inspector.js";
 import { loadNodeEngine } from "./engine-loader.js";
 import { ScenarioRunner } from "./scenario-runner.js";
 
 export {
+  BODY_METRIC_DEFS,
   Gearbox3DAdapter,
   SCENARIO_REGISTRY,
   ScenarioRunner,
@@ -23,9 +31,12 @@ export {
   ViewportRenderer,
   createSeededRng,
   getScenario,
+  inspectBody,
   listScenarios,
   loadNodeEngine,
+  resolveBodyByStableId,
   resolveScenarioConfig,
+  sampleBodyMetric,
 };
 
 interface CliArgs {
@@ -35,11 +46,12 @@ interface CliArgs {
   steps?: number;
   out?: string;
   csv?: string;
+  params: Record<string, ParameterValue>;
   help?: boolean;
 }
 
 function parseCliArgs(argv: string[]): CliArgs {
-  const args: CliArgs = {};
+  const args: CliArgs = { params: {} };
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i];
     if (tok === "--help" || tok === "-h") {
@@ -100,6 +112,24 @@ function parseCliArgs(argv: string[]): CliArgs {
         args.csv = next;
         i++;
         break;
+      case "--param": {
+        if (!next || next.startsWith("--") || !next.includes("=")) {
+          throw new Error("Expected --param key=value");
+        }
+        const eqIdx = next.indexOf("=");
+        const key = next.slice(0, eqIdx).trim();
+        const rawVal = next.slice(eqIdx + 1).trim();
+        if (!key) throw new Error(`Invalid --param entry: ${next}`);
+        if (rawVal === "true") args.params[key] = true;
+        else if (rawVal === "false") args.params[key] = false;
+        else if (rawVal !== "" && Number.isFinite(Number(rawVal))) {
+          args.params[key] = Number(rawVal);
+        } else {
+          args.params[key] = rawVal;
+        }
+        i++;
+        break;
+      }
       default:
         throw new Error(`Unknown CLI argument: ${tok}`);
     }
@@ -124,7 +154,7 @@ export async function runScenarioCli(argv: string[]): Promise<number> {
 
   if (args.help || !args.scenario) {
     const usage =
-      "Usage: node site/run-scenario.mjs --scenario <id> [--preset <id>] [--seed <n>] [--steps <n>] [--out <file.json>] [--csv <file.csv>]";
+      "Usage: node site/run-scenario.mjs --scenario <id> [--preset <id>] [--seed <n>] [--steps <n>] [--param <key=value>] [--out <file.json>] [--csv <file.csv>]";
     if (args.help) {
       console.log(usage);
       return 0;
@@ -150,6 +180,7 @@ export async function runScenarioCli(argv: string[]): Promise<number> {
       presetId: args.preset,
       seed: args.seed,
       targetSteps: args.steps,
+      params: Object.keys(args.params).length > 0 ? args.params : undefined,
     });
   } catch (err) {
     console.error(`Error: ${(err as Error).message}`);
@@ -169,6 +200,7 @@ export async function runScenarioCli(argv: string[]): Promise<number> {
     seed: resolvedConfig.seed,
     dt: resolvedConfig.dt,
     targetSteps: resolvedConfig.targetSteps,
+    params: resolvedConfig.params,
     telemetryConfig: { maxSamples: Infinity },
   });
 
