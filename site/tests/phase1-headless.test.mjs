@@ -613,6 +613,163 @@ function testViewportRendererDisposal(engine) {
   });
 }
 
+function testViewportRendererSeams(engine) {
+  const THREE = createMockThree();
+  const renderedCalls = [];
+  const customRenderer = {
+    size: null,
+    disposed: false,
+    setSize(w, h) {
+      this.size = { w, h };
+    },
+    setPixelRatio() {},
+    render(scene, camera) {
+      renderedCalls.push({ scene, camera });
+    },
+    dispose() {
+      this.disposed = true;
+    },
+  };
+
+  let nextHits = [];
+  class MockRaycaster {
+    ray = { direction: { x: 0, y: -0.5, z: -0.866 } };
+    setFromCamera(ndc, camera) {
+      this.ndc = ndc;
+      this.camera = camera;
+    }
+    intersectObjects(objects) {
+      return nextHits(objects);
+    }
+  }
+  THREE.Raycaster = MockRaycaster;
+
+  const classes = new Set();
+  const mockCanvas = {
+    clientWidth: 640,
+    clientHeight: 480,
+    classList: {
+      contains: (c) => classes.has(c),
+      add: (c) => classes.add(c),
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const viewport = new ViewportRenderer({
+    THREE,
+    canvas: mockCanvas,
+    renderer: customRenderer,
+    mode: "showcase",
+    enablePointerControls: false,
+  });
+
+  // Camera preset + orbit pitch clamping ([0.05, 1.45])
+  viewport.resize(640, 480);
+  assert.deepEqual(customRenderer.size, { w: 640, h: 480 });
+  viewport.setCameraPreset({
+    id: "ortho-test",
+    label: "Ortho Test",
+    projection: "orthographic",
+    position: [0, 10, 0.001],
+    target: [0, 0, 0],
+    orthoHeight: 10,
+  });
+  viewport.setOrbit(0, 5.0);
+  viewport.render(1.0);
+  const camHigh = renderedCalls.at(-1).camera;
+  const distHigh = Math.hypot(camHigh.position.x, camHigh.position.y, camHigh.position.z);
+  assert.ok(
+    Math.abs(Math.asin(camHigh.position.y / distHigh) - 1.45) < 1e-6,
+    "Pitch must clamp to MAX_PITCH = 1.45",
+  );
+
+  viewport.setOrbit(0, -5.0);
+  viewport.render(1.0);
+  const camLow = renderedCalls.at(-1).camera;
+  const distLow = Math.hypot(camLow.position.x, camLow.position.y, camLow.position.z);
+  assert.ok(
+    Math.abs(Math.asin(camLow.position.y / distLow) - 0.05) < 1e-6,
+    "Pitch must clamp to MIN_PITCH = 0.05",
+  );
+  assert.equal(classes.has("ready"), true, "render() must mark canvas ready");
+
+  // Instanced & individual picking + interpolated sync(0.5)
+  const instancedRunner = new ScenarioRunner(engine, getScenario("box-tower"));
+  instancedRunner.init();
+  viewport.setScenario(instancedRunner);
+  instancedRunner.stepMany(2);
+  viewport.sync(0.5);
+
+  const litGroup = renderedCalls.at(-1).scene.children.find(
+    (c) => c.name === "GearboxLitGroup",
+  );
+  const instancedMesh = litGroup.children.find((c) => c.type === "InstancedMesh");
+  assert.ok(instancedMesh, "box-tower must create at least one InstancedMesh");
+  const expectedInstancedId = instancedMesh.userData.instancedBodyIds[0];
+  const instBody = instancedRunner.getWorld().getBodyById(expectedInstancedId);
+  const midY = instBody.prevY + (instBody.y - instBody.prevY) * 0.5;
+  assert.ok(
+    Math.abs(instancedMesh.matrices[0].pos.y - midY) < 1e-5,
+    "sync(0.5) must interpolate instanced body position",
+  );
+
+  nextHits = (objects) => {
+    const target = objects.find((o) => o.type === "InstancedMesh");
+    return target
+      ? [{ object: target, instanceId: 0, point: { x: 1, y: 2, z: 3 } }]
+      : [];
+  };
+  const instHit = viewport.pickBody(320, 240);
+  assert.equal(instHit?.bodyId, expectedInstancedId);
+
+  const SavedInstancedMesh = THREE.InstancedMesh;
+  THREE.InstancedMesh = undefined;
+  const indivRunner = new ScenarioRunner(engine, getScenario("seven-box-stack"));
+  indivRunner.init();
+  viewport.setScenario(indivRunner);
+  THREE.InstancedMesh = SavedInstancedMesh;
+  indivRunner.stepMany(1);
+  viewport.sync(0.5);
+
+  nextHits = (objects) => {
+    const target = objects.find((o) => o.userData?.bodyId !== undefined);
+    return target
+      ? [{ object: target, point: { x: 0, y: 1, z: 0 } }]
+      : [];
+  };
+  const indivHit = viewport.pickBody(320, 240);
+  assert.ok(indivHit && typeof indivHit.bodyId === "number");
+
+  // Debug mode wireframe overlay toggle rebuilds debug renderer cleanly
+  viewport.setMode("debug");
+  const debugRoot = renderedCalls.at(-1).scene.children.find(
+    (c) => c.name === "GearboxDebugContainer",
+  );
+  assert.ok(debugRoot.children.length > 0);
+  viewport.setOverlays({ wireframe: true });
+  assert.ok(debugRoot.children.length > 0);
+
+  // Idempotent double-dispose & post-dispose no-ops (injected renderer not disposed)
+  viewport.dispose();
+  viewport.dispose();
+  assert.equal(customRenderer.disposed, false, "Injected renderer must not be disposed");
+  assert.equal(viewport.render(1.0), 0, "render() after dispose() must return 0");
+  viewport.setScenario(indivRunner);
+  viewport.sync(1.0);
+  assert.deepEqual(viewport.getTrackedResourceCounts(), {
+    geometries: 0,
+    materials: 0,
+    textures: 0,
+    listeners: 0,
+    observers: 0,
+  });
+
+  instancedRunner.dispose();
+  indivRunner.dispose();
+}
+
 async function main() {
   testPrng();
   testTelemetryRecorderStandalone();
@@ -625,6 +782,7 @@ async function main() {
   testHeadlessCli(summary);
   await testGearboxAdapter(engine);
   testViewportRendererDisposal(engine);
+  testViewportRendererSeams(engine);
 
   console.log("Phase 1 headless unit, parity, adapter & disposal tests PASSED!");
 }
