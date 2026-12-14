@@ -181,6 +181,8 @@ function createMockThree() {
       this.material = material;
     }
   }
+  const createdInstanced = [];
+  const createdLines = [];
   class InstancedMesh extends Mesh {
     type = "InstancedMesh";
     instanceMatrix = { needsUpdate: false };
@@ -191,6 +193,7 @@ function createMockThree() {
     constructor(geometry, material, count) {
       super(geometry, material);
       this.count = count;
+      createdInstanced.push(this);
     }
     setMatrixAt(index, mat) {
       this.matrices[index] = mat.last;
@@ -209,6 +212,7 @@ function createMockThree() {
       super();
       this.geometry = geometry;
       this.material = material;
+      createdLines.push(this);
     }
   }
   class GridHelper extends LineSegments {
@@ -248,6 +252,7 @@ function createMockThree() {
     Color,
     DoubleSide: 2,
     PCFSoftShadowMap: 2,
+    __created: { instanced: createdInstanced, lines: createdLines },
   };
 }
 
@@ -664,6 +669,128 @@ function testRendererPooledAndCompoundSeams(engine) {
   });
 }
 
+function testRendererOverlayAndSleepTintSeams(engine) {
+  const THREE = createMockThree();
+  const viewport = new ViewportRenderer({
+    THREE,
+    mode: "interactive",
+    enablePointerControls: false,
+  });
+
+  // 1. Query visuals (segments + points) + drag line lifecycle on interactive-sandbox
+  {
+    const runner = new ScenarioRunner(engine, getScenario("interactive-sandbox"));
+    runner.init();
+    viewport.setScenario(runner);
+    viewport.setOverlays({ queryHits: true, bodyAxes: false });
+
+    viewport.setQueryVisuals({
+      segments: [[[0, 1, 0], [2, 3, 4]]],
+      points: [[1, 2, 3]],
+    });
+    viewport.render(1.0);
+    const queryLine = THREE.__created.lines.find(
+      (l) => l.material?.params?.color === 0x06b6d4,
+    );
+    assert.ok(queryLine, "syncQueryVisuals must create cyan LineSegments");
+    assert.equal(queryLine.visible, true);
+    assert.equal(
+      queryLine.geometry.attributes.position.array.length,
+      6 + 18,
+      "Expected 1 segment (6 floats) + 1 3-axis crosshair (18 floats)",
+    );
+
+    // Toggle queryHits off -> hides queryLines
+    viewport.setOverlays({ queryHits: false });
+    viewport.render(1.0);
+    assert.equal(queryLine.visible, false);
+
+    // Drag lifecycle: dragStart -> render -> dragMove -> render -> dragEnd -> render
+    runner.enqueueAction({
+      type: "dragStart",
+      payload: { bodyId: 11, worldPoint: [-1.6, 1.0, 0.4] },
+    });
+    runner.stepOnce();
+    viewport.render(1.0);
+    const dragLine = THREE.__created.lines.find(
+      (l) => l.material?.params?.color === 0x10b981,
+    );
+    assert.ok(dragLine, "syncDragLine must create emerald LineSegments");
+    assert.equal(dragLine.visible, true);
+
+    runner.enqueueAction({
+      type: "dragMove",
+      payload: { worldPoint: [-1.6, 3.5, 0.4] },
+    });
+    runner.stepOnce();
+    viewport.render(1.0);
+    assert.equal(dragLine.visible, true);
+    assert.equal(dragLine.geometry.attributes.position.needsUpdate, true);
+    assert.ok(
+      Math.abs(dragLine.geometry.attributes.position.array[1] - 3.5) < 1e-4,
+      "syncDragLine must update anchor Y in-place on dragMove",
+    );
+
+    runner.enqueueAction({ type: "dragEnd", payload: {} });
+    runner.stepOnce();
+    viewport.render(1.0);
+    assert.equal(runner.getActiveDragLine(), null);
+    assert.equal(
+      dragLine.geometry.disposed,
+      true,
+      "dragEnd structural rebuild must dispose previous drag line geometry",
+    );
+    assert.equal(
+      dragLine.material.disposed,
+      true,
+      "dragEnd structural rebuild must dispose previous drag line material",
+    );
+
+    runner.dispose();
+  }
+
+  // 2. Instanced sleepingState toggle true -> false on box-tower resets colors to 0xffffff
+  {
+    const runner = new ScenarioRunner(engine, getScenario("box-tower"));
+    runner.init();
+    viewport.setScenario(runner);
+    const towerBatch = THREE.__created.instanced.at(-1);
+    assert.ok(towerBatch, "box-tower must create an InstancedMesh batch");
+
+    const countsBefore = viewport.getTrackedResourceCounts();
+    viewport.setOverlays({ sleepingState: true });
+    runner.stepMany(2);
+    viewport.render(1.0);
+    assert.equal(towerBatch.colors.length, towerBatch.count);
+    assert.equal(towerBatch.instanceColor.needsUpdate, true);
+
+    towerBatch.instanceColor.needsUpdate = false;
+    viewport.setOverlays({ sleepingState: false });
+    viewport.render(1.0);
+    assert.equal(towerBatch.instanceColor.needsUpdate, true);
+    assert.ok(
+      towerBatch.colors.every((hex) => hex === 0xffffff),
+      "Toggling sleepingState off must reset all instanced colors to 0xffffff",
+    );
+    assert.deepEqual(
+      viewport.getTrackedResourceCounts(),
+      countsBefore,
+      "Toggling sleepingState must not leak tracked geometries or materials",
+    );
+
+    runner.dispose();
+  }
+
+  viewport.dispose();
+  assert.deepEqual(viewport.getTrackedResourceCounts(), {
+    geometries: 0,
+    materials: 0,
+    textures: 0,
+    listeners: 0,
+    observers: 0,
+  });
+}
+
 function testCliAcrossPhase2Scenarios() {
   for (const id of [
     "spinning-oblique-bounce",
@@ -699,6 +826,7 @@ async function main() {
   testSpecificPhysicsAssertions(engine);
   testActionDispatcherAndSwapAndPopInspector(engine);
   testRendererPooledAndCompoundSeams(engine);
+  testRendererOverlayAndSleepTintSeams(engine);
   testCliAcrossPhase2Scenarios();
 
   console.log(
