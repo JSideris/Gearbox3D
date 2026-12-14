@@ -94,6 +94,7 @@ export interface BenchmarkWorkloadDefinition {
   readonly camera: CameraPreset;
   readonly cameraPresets?: CameraPreset[];
   readonly timingBoundaryDescription: string;
+  describeTimingBoundary?(engineId: EngineId, defaultBoundary: string): string;
   readonly tolerances: WorkloadToleranceSpec[];
   readonly matchedWorkloadConfig: AdapterWorldConfig;
   readonly accuracyLadder: Record<EngineId, SolverTuningCandidate[]>;

@@ -344,6 +344,12 @@ function executeSingleTrial(params: {
     });
     const worldSetupMs = Math.max(0, nowMs() - setupT0);
     const disclosedSettings = world.getEffectiveSettings();
+    if (workload.describeTimingBoundary) {
+      disclosedSettings.timingBoundary = workload.describeTimingBoundary(
+        engineId,
+        disclosedSettings.timingBoundary,
+      );
+    }
 
     const validationInvariants = workload.validateInitialState(world, state);
     if (validationInvariants.some((inv) => !inv.passed)) {

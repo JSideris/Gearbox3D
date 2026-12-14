@@ -1093,6 +1093,7 @@ interface QueryBatchSpec {
   rays: Array<[number, number, number, number, number, number]>;
   aabbs: Array<[number, number, number, number, number, number]>;
   radii: Array<[number, number, number, number]>;
+  radiusBatchQueries: Array<{ x: number; y: number; z: number; radius: number }>;
   gtRayHits: Array<{
     ray: [number, number, number, number, number, number];
     expectedBodyId: number | null;
@@ -1130,7 +1131,16 @@ const batchedSpatialQueries: BenchmarkWorkloadDefinition = {
     fov: 45,
   },
   timingBoundaryDescription:
-    "Timed strictly around executing 1,000 spatial queries (500 raycast + 250 queryAABB + 250 queryRadius) through the identical AdapterWorld interface after 1 BVH-build step.",
+    "Timed strictly around executing 1,000 spatial queries (500 raycast + 250 AABB + 250 radius) after 1 BVH-build step. Gearbox3D uses native queryRadiusBatch + zero-copy queryAABB/raycast; Rapier 3D and Jolt WASM run per-query JS loops over native query APIs.",
+  describeTimingBoundary(engineId: EngineId): string {
+    if (engineId === "gearbox3d") {
+      return "Timed strictly around 1,000 spatial queries after 1 BVH-build step: Gearbox3D native queryRadiusBatch (250 radius) + zero-copy queryAABB (250) + raycast (500).";
+    }
+    if (engineId === "rapier3d") {
+      return "Timed strictly around 1,000 spatial queries after 1 BVH-build step: per-query JS loop over Rapier 3D native query APIs (500 castRayAndGetNormal + 250 collidersWithAabbIntersectingAabb + 250 intersectionsWithShape).";
+    }
+    return "Timed strictly around 1,000 spatial queries after 1 BVH-build step: per-query JS loop over Jolt WASM native NarrowPhaseQuery APIs (500 CastRay + 250 CollideShape box + 250 CollideShape sphere).";
+  },
   tolerances: [
     {
       id: "ground-truth-accuracy",
@@ -1275,18 +1285,21 @@ const batchedSpatialQueries: BenchmarkWorkloadDefinition = {
       aabbs.push([cx - h, cy - h, cz - h, cx + h, cy + h, cz + h]);
     }
     const radii: QueryBatchSpec["radii"] = [];
+    const radiusBatchQueries: QueryBatchSpec["radiusBatchQueries"] = [];
     for (let i = 0; i < 250; i++) {
       const cx = (ctx.rng.next() * 2 - 1) * 18;
       const cy = 1 + ctx.rng.next() * 10;
       const cz = (ctx.rng.next() * 2 - 1) * 18;
       const rad = 1.0 + ctx.rng.next() * 2.5;
       radii.push([cx, cy, cz, rad]);
+      radiusBatchQueries.push({ x: cx, y: cy, z: cz, radius: rad });
     }
 
     const batchSpec: QueryBatchSpec = {
       rays,
       aabbs,
       radii,
+      radiusBatchQueries,
       gtRayHits,
       gtAabbProbes,
       gtRadiusProbes,
@@ -1296,7 +1309,12 @@ const batchedSpatialQueries: BenchmarkWorkloadDefinition = {
       bodyIds,
       dynamicBodyIds: [],
       visuals,
-      meta: { batchSpec, totalHits: 0, batchesRun: 0 },
+      meta: {
+        batchSpec,
+        useNativeRadiusBatch: ctx.engineId === "gearbox3d",
+        totalHits: 0,
+        batchesRun: 0,
+      },
     };
   },
   validateInitialState(world, state): InvariantResult[] {
@@ -1325,9 +1343,16 @@ const batchedSpatialQueries: BenchmarkWorkloadDefinition = {
       const a = spec.aabbs[i];
       hits += world.queryAABB(a[0], a[1], a[2], a[3], a[4], a[5]).length;
     }
-    for (let i = 0; i < spec.radii.length; i++) {
-      const s = spec.radii[i];
-      hits += world.queryRadius(s[0], s[1], s[2], s[3]).length;
+    if (state.meta.useNativeRadiusBatch) {
+      const batchHits = world.queryRadiusBatch(spec.radiusBatchQueries);
+      for (let i = 0; i < batchHits.length; i++) {
+        hits += batchHits[i].length;
+      }
+    } else {
+      for (let i = 0; i < spec.radii.length; i++) {
+        const s = spec.radii[i];
+        hits += world.queryRadius(s[0], s[1], s[2], s[3]).length;
+      }
     }
     state.meta.totalHits = ((state.meta.totalHits as number) ?? 0) + hits;
     state.meta.batchesRun = ((state.meta.batchesRun as number) ?? 0) + 1;
@@ -1368,17 +1393,37 @@ const batchedSpatialQueries: BenchmarkWorkloadDefinition = {
         correct++;
       }
     }
-    for (const p of spec.gtRadiusProbes) {
-      const res = world.queryRadius(
-        p.sphere[0],
-        p.sphere[1],
-        p.sphere[2],
-        p.sphere[3],
+    if (state.meta.useNativeRadiusBatch) {
+      const batchRes = world.queryRadiusBatch(
+        spec.gtRadiusProbes.map((p) => ({
+          x: p.sphere[0],
+          y: p.sphere[1],
+          z: p.sphere[2],
+          radius: p.sphere[3],
+        })),
       );
-      if (p.expectedBodyId === null) {
-        if (res.length === 0) correct++;
-      } else if (res.includes(p.expectedBodyId)) {
-        correct++;
+      for (let i = 0; i < spec.gtRadiusProbes.length; i++) {
+        const p = spec.gtRadiusProbes[i];
+        const res = batchRes[i] ?? [];
+        if (p.expectedBodyId === null) {
+          if (res.length === 0) correct++;
+        } else if (res.includes(p.expectedBodyId)) {
+          correct++;
+        }
+      }
+    } else {
+      for (const p of spec.gtRadiusProbes) {
+        const res = world.queryRadius(
+          p.sphere[0],
+          p.sphere[1],
+          p.sphere[2],
+          p.sphere[3],
+        );
+        if (p.expectedBodyId === null) {
+          if (res.length === 0) correct++;
+        } else if (res.includes(p.expectedBodyId)) {
+          correct++;
+        }
       }
     }
 

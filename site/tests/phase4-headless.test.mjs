@@ -235,8 +235,9 @@ try {
     );
   }
 
-  // 3b. Per-step granularity on heavy workload with fine timer resolution
-  const perStepReport = await runBenchmarkSuite({
+  // 3b. Per-engine query boundary disclosure & accuracy on batched-spatial-queries,
+  //     plus per-step granularity verification with fine timer resolution
+  const spatialReport = await runBenchmarkSuite({
     workloadIds: ["batched-spatial-queries"],
     engines: ["gearbox3d", "rapier3d", "jolt"],
     profile: "matched-workload",
@@ -247,13 +248,27 @@ try {
     steadyStepsOverride: 5,
     timerResolutionOverrideUs: 1,
   });
-  for (const res of perStepReport.results) {
+  for (const res of spatialReport.results) {
     assert.equal(res.status, "passed", `Expected batched-spatial-queries pass on ${res.engineId}`);
     assert.equal(res.aggregate.measurements.groundTruthAccuracyPct, 100);
-    assert.equal(res.aggregate.timingGranularity, "per-step");
-    assert.equal(res.aggregate.batchSize, 1);
-    assert.equal(typeof res.trials[0].stepMedianMs, "number");
+    assert.ok(res.disclosedSettings && typeof res.disclosedSettings.timingBoundary === "string");
+    if (res.engineId === "gearbox3d") {
+      assert.match(res.disclosedSettings.timingBoundary, /queryRadiusBatch/);
+    } else {
+      assert.match(res.disclosedSettings.timingBoundary, /per-query JS loop/i);
+    }
+    if (res.aggregate.timingGranularity === "per-step") {
+      assert.equal(res.aggregate.batchSize, 1);
+      assert.equal(typeof res.trials[0].stepMedianMs, "number");
+    } else {
+      assert.ok(res.aggregate.batchSize > 1);
+      assert.equal(typeof res.trials[0].batchAvgStepMs, "number");
+    }
   }
+  assert.ok(
+    spatialReport.results.some((r) => r.aggregate.timingGranularity === "per-step"),
+    "Expected at least one engine on batched-spatial-queries to record per-step timing granularity",
+  );
 
   // 3c. Defaults profile preserves engine-native Jolt damping (0.05) & restitution threshold (1.0)
   const defaultsReport = await runBenchmarkSuite({

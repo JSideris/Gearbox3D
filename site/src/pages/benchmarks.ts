@@ -265,8 +265,31 @@ function drawSummaryChart(
         );
       } else {
         // Hatched indicator for excluded/failed/unsupported cell
+        const barW = 44;
+        const barHeight = Math.max(2, barH - 1);
         ctx.fillStyle = "#e2e8f0";
-        ctx.fillRect(padLeft, by, 44, barH - 1);
+        ctx.fillRect(padLeft, by, barW, barHeight);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padLeft, by, barW, barHeight);
+        ctx.clip();
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let hx = -barHeight; hx < barW + barHeight; hx += 6) {
+          ctx.moveTo(padLeft + hx, by + barHeight);
+          ctx.lineTo(padLeft + hx + barHeight, by);
+        }
+        ctx.stroke();
+        ctx.restore();
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(
+          padLeft + 0.5,
+          by + 0.5,
+          barW - 1,
+          Math.max(1, barHeight - 1),
+        );
         ctx.fillStyle = "#991b1b";
         ctx.font = "600 9px Inter, Arial, sans-serif";
         ctx.fillText(statusLabel(rec.status), padLeft + 48, by + barH - 1);
