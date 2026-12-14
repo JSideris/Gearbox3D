@@ -3,6 +3,14 @@ declare module "virtual:scenario-sources" {
 }
 
 declare module "virtual:build-metadata" {
+  export interface ThirdPartyEngineBuildMeta {
+    packageName: string;
+    version: string;
+    license: string;
+    entrypoint: string;
+    bundleSha256: string;
+  }
+
   export interface BuildMetadata {
     packageVersion: string;
     gitCommit: string;
@@ -10,6 +18,12 @@ declare module "virtual:build-metadata" {
     wasmMtSha256: string;
     standaloneSha256: string;
     builtAt: string;
+    toolchain: string;
+    engines: {
+      rapier3d: ThirdPartyEngineBuildMeta;
+      jolt: ThirdPartyEngineBuildMeta;
+    };
   }
+
   export const BUILD_METADATA: BuildMetadata;
 }

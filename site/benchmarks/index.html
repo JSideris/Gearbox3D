@@ -7,7 +7,7 @@
     <title>Benchmarks — Gearbox3D</title>
     <meta
       name="description"
-      content="Gearbox3D benchmark adapter contract, capability matrix, translation rules, and reproducible workload probe."
+      content="Reproducible cross-engine 3D physics benchmarks comparing Gearbox3D, Rapier 3D, and Jolt WASM across 12 performance and fidelity workloads."
     />
     <link rel="icon" href="../mark.svg" />
     <link rel="stylesheet" href="../style.css" />
@@ -42,63 +42,327 @@
         >
       </div>
     </header>
+
     <main class="wrap page-main">
       <div class="page-head">
         <div>
-          <div class="label">Benchmark foundation</div>
-          <h1 class="page-title">Adapter &amp; Workload Probe</h1>
+          <div class="label">Cross-Engine Benchmark Suite</div>
+          <h1 class="page-title">Gearbox3D vs. Rapier 3D &amp; Jolt WASM</h1>
           <p>
-            Every benchmark executes through the typed
-            <code>PhysicsEngineAdapter</code> contract with explicit capability
-            reporting and zero silent substitutions.
+            12 deterministic performance and physical-fidelity workloads run
+            through the typed <code>PhysicsEngineAdapter</code> contract with
+            disclosed solver settings, rotated trial order, ST/MT separation,
+            and strict ranking exclusion for failed or unsupported runs.
           </p>
         </div>
       </div>
 
       <section class="panel-block">
-        <h2>Runtime Execution Environment</h2>
+        <h2>Runtime &amp; Engine Environment</h2>
         <div id="bench-runtime" class="badge-row">
-          <span class="badge">Loading WASM runtime…</span>
+          <span class="badge">Probing runtime environment…</span>
         </div>
       </section>
 
       <section class="panel-block">
-        <h2>Canonical Probe: <code>seven-box-stack</code></h2>
-        <div class="workbench-bar">
-          <label class="field field-small">
-            <span>Steps</span>
-            <input
-              id="bench-steps"
-              type="number"
-              min="1"
-              max="2000"
-              value="300"
-            />
-          </label>
-          <button type="button" class="pill-btn pill-primary" id="bench-run">
-            Run Adapter Probe
-          </button>
-          <button type="button" class="pill-btn" id="bench-csv" disabled>
-            Export CSV
-          </button>
-          <a
-            class="pill-btn"
-            href="../examples/?scene=seven-box-stack&preset=reference&seed=1"
-            >Inspect in Examples ↗</a
+        <div class="bench-mode-bar">
+          <div class="mode-tabs" role="group" aria-label="Benchmark Mode">
+            <button
+              type="button"
+              id="bench-tab-formal"
+              data-bench-view="formal"
+              aria-pressed="true"
+            >
+              Formal Timing (No Render)
+            </button>
+            <button
+              type="button"
+              id="bench-tab-visual"
+              data-bench-view="visual"
+              aria-pressed="false"
+            >
+              Visual Comparison (Synced)
+            </button>
+          </div>
+          <span class="mono-dim" id="bench-build-meta"></span>
+        </div>
+
+        <!-- Formal Timing Mode -->
+        <div id="bench-formal-panel">
+          <div class="bench-controls">
+            <div class="bench-control-row">
+              <label class="field">
+                <span>Profile</span>
+                <select id="bench-profile">
+                  <option value="matched-workload" selected>
+                    Matched Workload
+                  </option>
+                  <option value="defaults">Engine Defaults</option>
+                  <option value="matched-accuracy">Matched Accuracy (Ladder)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Execution Mode</span>
+                <select id="bench-mode">
+                  <option value="st" selected>ST only</option>
+                  <option value="auto">Auto (ST / MT)</option>
+                  <option value="mt">MT only</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Workloads</span>
+                <select id="bench-workload-filter">
+                  <option value="all" selected>All 12 Workloads</option>
+                  <option value="performance">Performance (6)</option>
+                  <option value="fidelity">Fidelity (6)</option>
+                </select>
+              </label>
+
+              <label class="field field-small">
+                <span>Trials</span>
+                <input
+                  id="bench-trials"
+                  type="number"
+                  min="1"
+                  max="10"
+                  value="3"
+                />
+              </label>
+
+              <label class="field field-small">
+                <span>Seed</span>
+                <input
+                  id="bench-seed"
+                  type="number"
+                  min="0"
+                  max="999999"
+                  value="1"
+                />
+              </label>
+            </div>
+
+            <div class="bench-control-row">
+              <div class="field">
+                <span>Engines (third-party WASM loads on demand)</span>
+                <div class="bench-engine-checks" id="bench-engine-checks">
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="bench-engine"
+                      value="gearbox3d"
+                      checked
+                    />
+                    Gearbox3D
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="bench-engine"
+                      value="rapier3d"
+                      checked
+                    />
+                    Rapier 3D
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="bench-engine"
+                      value="jolt"
+                      checked
+                    />
+                    Jolt WASM
+                  </label>
+                </div>
+              </div>
+
+              <div class="playback-group">
+                <button
+                  type="button"
+                  class="pill-btn pill-primary"
+                  id="bench-run"
+                >
+                  Run Suite
+                </button>
+                <button type="button" class="pill-btn" id="bench-cancel" disabled>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="pill-btn"
+                  id="bench-download-json"
+                  disabled
+                >
+                  Download JSON
+                </button>
+                <button
+                  type="button"
+                  class="pill-btn"
+                  id="bench-download-csv"
+                  disabled
+                >
+                  Download CSV
+                </button>
+              </div>
+            </div>
+
+            <div id="bench-progress" class="bench-progress" hidden>
+              <div class="bench-progress-meta">
+                <span id="bench-progress-label">Idle</span>
+                <span id="bench-progress-order" class="mono-dim"></span>
+              </div>
+              <div class="bench-progress-track">
+                <div id="bench-progress-fill" class="bench-progress-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="bench-status-banner" class="status-banner" hidden></div>
+
+          <div id="bench-results-root">
+            <p class="mono-dim">
+              Click <strong>Run Suite</strong> to execute the formal
+              zero-render benchmark protocol. Third-party WASM binaries (Rapier
+              3D &amp; Jolt) are fetched lazily only when selected.
+            </p>
+          </div>
+
+          <div id="bench-chart-wrap" class="bench-chart-card" hidden>
+            <h3>Steady-State Step Time Summary (Median ms/step, lower is faster)</h3>
+            <canvas id="bench-summary-chart" width="960" height="320"></canvas>
+            <p class="bench-chart-note">
+              Only runs passing all published physical tolerances are ranked;
+              failed or unsupported cells are hatched and excluded from speed
+              rankings.
+            </p>
+          </div>
+        </div>
+
+        <!-- Synchronized Visual Comparison Mode -->
+        <div id="bench-visual-panel" hidden>
+          <div class="bench-controls">
+            <div class="bench-control-row">
+              <label class="field">
+                <span>Workload</span>
+                <select id="cmp-workload"></select>
+              </label>
+
+              <label class="field">
+                <span>Profile</span>
+                <select id="cmp-profile">
+                  <option value="matched-workload" selected>
+                    Matched Workload
+                  </option>
+                  <option value="defaults">Engine Defaults</option>
+                </select>
+              </label>
+
+              <label class="field field-small">
+                <span>Seed</span>
+                <input
+                  id="cmp-seed"
+                  type="number"
+                  min="0"
+                  max="999999"
+                  value="1"
+                />
+              </label>
+
+              <label class="field">
+                <span>Camera</span>
+                <select id="cmp-camera">
+                  <option value="default" selected>Workload Default</option>
+                  <option value="top">Top-Down</option>
+                  <option value="side">Side Elevation</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="bench-control-row">
+              <div class="field">
+                <span>Compare Engines (shared orbit camera)</span>
+                <div class="bench-engine-checks" id="cmp-engine-checks">
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="cmp-engine"
+                      value="gearbox3d"
+                      checked
+                    />
+                    Gearbox3D
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="cmp-engine"
+                      value="rapier3d"
+                      checked
+                    />
+                    Rapier 3D
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="cmp-engine"
+                      value="jolt"
+                      checked
+                    />
+                    Jolt WASM
+                  </label>
+                </div>
+              </div>
+
+              <div class="playback-group">
+                <button
+                  type="button"
+                  class="pill-btn pill-primary"
+                  id="cmp-start"
+                >
+                  Load &amp; Sync
+                </button>
+                <button type="button" class="pill-btn" id="cmp-play" disabled>
+                  Play
+                </button>
+                <button type="button" class="pill-btn" id="cmp-step1" disabled>
+                  Step +1
+                </button>
+                <button type="button" class="pill-btn" id="cmp-step10" disabled>
+                  Step +10
+                </button>
+                <button type="button" class="pill-btn" id="cmp-reset" disabled>
+                  Reset
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="cmp-grid" class="compare-grid"></div>
+        </div>
+      </section>
+
+      <section class="panel-block">
+        <h2>3-Engine Capability Matrix</h2>
+        <div class="bench-license-strip">
+          <span>Bundled static website benchmark engines:</span>
+          <span>Gearbox3D (ISC)</span>
+          <span>·</span>
+          <a href="../rapier-LICENSE.txt" target="_blank" rel="noopener"
+            >Rapier 3D License (Apache-2.0) ↗</a
+          >
+          <span>·</span>
+          <a href="../jolt-LICENSE.txt" target="_blank" rel="noopener"
+            >JoltPhysics.js License (MIT) ↗</a
           >
         </div>
-        <div id="bench-output"></div>
-      </section>
-
-      <section class="panel-block">
-        <h2>Gearbox3D Capability Matrix</h2>
         <div class="table-wrap">
           <table class="capability-table">
             <thead>
               <tr>
                 <th>Capability</th>
-                <th>Status</th>
-                <th>Translation &amp; Implementation Notes</th>
+                <th>Gearbox3D</th>
+                <th>Rapier 3D</th>
+                <th>Jolt WASM</th>
               </tr>
             </thead>
             <tbody id="bench-cap-body"></tbody>
@@ -107,10 +371,17 @@
       </section>
 
       <section class="panel-block">
-        <h2>Engine Translation Specification</h2>
+        <h2>Engine Translation Specifications</h2>
+        <div
+          id="bench-trans-tabs"
+          class="bench-trans-tabs"
+          role="tablist"
+          aria-label="Engine translation specifications"
+        ></div>
         <div id="bench-translation" class="translation-grid"></div>
       </section>
     </main>
+
     <footer class="wrap">
       <a class="brand" data-home-link href="../"
         ><img width="26" src="../mark.svg" alt="" />Gearbox3D</a

@@ -1,7 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { build } = require("esbuild");
+const { build, version: esbuildVersion } = require("esbuild");
 
 const siteDir = __dirname;
 const repoRoot = path.resolve(siteDir, "..");
@@ -18,6 +18,24 @@ function copy(from, to = path.basename(from)) {
   const dest = path.join(outDir, to);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(from, dest);
+}
+
+function copyPackageLicense(pkgDirRel, outName) {
+  const candidates = [
+    "LICENSE",
+    "LICENSE.txt",
+    "LICENSE.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+  ];
+  for (const cand of candidates) {
+    const abs = path.join(siteDir, pkgDirRel, cand);
+    if (fs.existsSync(abs)) {
+      copy(abs, outName);
+      return;
+    }
+  }
+  throw new Error(`No license file found in ${pkgDirRel} for ${outName}`);
 }
 
 // Root static assets & standalone WASM bundle (relative URLs from all routes)
@@ -46,6 +64,11 @@ for (const font of ["inter", "jetbrains-mono"]) {
   }
 }
 copy("node_modules/three/LICENSE", "three-LICENSE.txt");
+copyPackageLicense(
+  "node_modules/@dimforge/rapier3d-compat",
+  "rapier-LICENSE.txt",
+);
+copyPackageLicense("node_modules/jolt-physics", "jolt-LICENSE.txt");
 
 function walkScenarioTsFiles(dir, baseDir, out) {
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
@@ -130,6 +153,28 @@ function sha256File(absPath) {
   }
 }
 
+function readThirdPartyEngineMeta(packageName, entrypoint, assetRelPath) {
+  const pkgDir = path.join(siteDir, "node_modules", packageName);
+  let version = "unknown";
+  let license = "unknown";
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"),
+    );
+    if (typeof pkg.version === "string") version = pkg.version;
+    if (typeof pkg.license === "string") license = pkg.license;
+  } catch {
+    // fallback
+  }
+  return {
+    packageName,
+    version,
+    license,
+    entrypoint,
+    bundleSha256: sha256File(path.join(pkgDir, assetRelPath)),
+  };
+}
+
 function computeBuildMetadata() {
   let packageVersion = "0.0.0";
   try {
@@ -153,6 +198,19 @@ function computeBuildMetadata() {
       path.join(repoRoot, "dist/standalone/gearbox3d.js"),
     ),
     builtAt: new Date().toISOString(),
+    toolchain: `emscripten+esbuild@${esbuildVersion}`,
+    engines: {
+      rapier3d: readThirdPartyEngineMeta(
+        "@dimforge/rapier3d-compat",
+        "@dimforge/rapier3d-compat",
+        "dist/rapier.mjs",
+      ),
+      jolt: readThirdPartyEngineMeta(
+        "jolt-physics",
+        "jolt-physics/wasm-compat",
+        "dist/jolt-physics.wasm-compat.js",
+      ),
+    },
   };
 }
 
@@ -165,20 +223,17 @@ const scenarioSourcesPlugin = {
       namespace: "gearbox-sources",
     }));
 
-    build.onLoad(
-      { filter: /.*/, namespace: "gearbox-sources" },
-      () => {
-        const scenariosDir = path.join(siteDir, "src", "scenarios");
-        const sources = {};
-        if (fs.existsSync(scenariosDir)) {
-          walkScenarioTsFiles(scenariosDir, scenariosDir, sources);
-        }
-        return {
-          contents: `export const SCENARIO_SOURCES = ${JSON.stringify(sources)};\n`,
-          loader: "js",
-        };
-      },
-    );
+    build.onLoad({ filter: /.*/, namespace: "gearbox-sources" }, () => {
+      const scenariosDir = path.join(siteDir, "src", "scenarios");
+      const sources = {};
+      if (fs.existsSync(scenariosDir)) {
+        walkScenarioTsFiles(scenariosDir, scenariosDir, sources);
+      }
+      return {
+        contents: `export const SCENARIO_SOURCES = ${JSON.stringify(sources)};\n`,
+        loader: "js",
+      };
+    });
   },
 };
 
@@ -195,6 +250,27 @@ const buildMetadataPlugin = {
       contents: `export const BUILD_METADATA = ${JSON.stringify(metadata)};\n`,
       loader: "js",
     }));
+  },
+};
+
+// Node-only externalization for third-party WASM compat modules so dist/site-node/headless.mjs
+// stays fast to load and resolves them lazily from site/node_modules regardless of CWD.
+const nodeThirdPartyResolvePlugin = {
+  name: "gearbox-node-third-party-resolve",
+  setup(build) {
+    const map = {
+      "@dimforge/rapier3d-compat":
+        "../../site/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs",
+      "jolt-physics/wasm-compat":
+        "../../site/node_modules/jolt-physics/dist/jolt-physics.wasm-compat.js",
+    };
+    build.onResolve(
+      { filter: /^(@dimforge\/rapier3d-compat|jolt-physics\/wasm-compat)$/ },
+      (args) => ({
+        path: map[args.path],
+        external: true,
+      }),
+    );
   },
 };
 
@@ -226,6 +302,7 @@ async function runBuilds() {
     sourcemap: true,
     target: "es2022",
     chunkNames: "chunks/[name]-[hash]",
+    external: ["node:module", "node:fs", "node:path", "node:url"],
     plugins: [scenarioSourcesPlugin, buildMetadataPlugin],
   });
 
@@ -239,7 +316,11 @@ async function runBuilds() {
     bundle: true,
     sourcemap: true,
     target: "node22",
-    plugins: [scenarioSourcesPlugin, buildMetadataPlugin],
+    plugins: [
+      scenarioSourcesPlugin,
+      buildMetadataPlugin,
+      nodeThirdPartyResolvePlugin,
+    ],
   });
 }
 

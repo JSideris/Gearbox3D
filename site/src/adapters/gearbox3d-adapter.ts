@@ -1,4 +1,15 @@
-import { BODY_TYPES, SHAPES } from "../../../typescript/src/constants.js";
+import { BUILD_METADATA } from "virtual:build-metadata";
+import {
+  BODY_INV_IX_OFFSET,
+  BODY_INV_IY_OFFSET,
+  BODY_INV_IZ_OFFSET,
+  BODY_TYPES,
+  SHAPES,
+} from "../../../typescript/src/constants.js";
+
+// Mirrors cpp/include/constants.h compiled solver thresholds
+const GEARBOX_PENETRATION_SLOP = 0.016;
+const GEARBOX_RESTITUTION_THRESHOLD = 0.01;
 import type { Gearbox3D } from "../../../typescript/src/engine.js";
 import type { HingeJoint, SliderJoint } from "../../../typescript/src/joints.js";
 import type { World } from "../../../typescript/src/world.js";
@@ -13,8 +24,10 @@ import {
   UnsupportedCapabilityError,
   type AdapterAirConfig,
   type AdapterBodyConfig,
+  type AdapterBodyMassProperties,
   type AdapterBodyPose,
   type AdapterBodyVelocity,
+  type AdapterInitResult,
   type AdapterJointConfig,
   type AdapterRaycastHit,
   type AdapterWaterConfig,
@@ -22,11 +35,19 @@ import {
   type AdapterWorldConfig,
   type CapabilityCheckResult,
   type CapabilityReport,
+  type DisclosedEngineSettings,
   type EngineTranslationSpec,
   type PhysicsEngineAdapter,
 } from "./types.js";
 
-const DEFAULT_CAPABILITIES: Record<EngineCapability, CapabilityReport> = {
+function nowMs(): number {
+  return typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+export const GEARBOX3D_CAPABILITIES: Record<EngineCapability, CapabilityReport> = {
   "rigid-body-3d": {
     status: "supported",
     notes:
@@ -100,22 +121,24 @@ const DEFAULT_CAPABILITIES: Record<EngineCapability, CapabilityReport> = {
   },
 };
 
-const GEARBOX3D_TRANSLATION: EngineTranslationSpec = {
+export const GEARBOX3D_TRANSLATION: EngineTranslationSpec = {
   materialMixing:
-    "Static/kinetic Coulomb friction (sFriction, kFriction) and restitution per fixture; combined per contact manifold across 2 orthogonal tangent axes.",
+    "Static/kinetic Coulomb friction (sFriction, kFriction) combined via geometric mean sqrt(f1 * f2) across 2 orthogonal tangent axes; restitution combined via max(e1, e2).",
   massAndInertia:
     "SI units (kg, m, s), Y-up right-handed coordinates. Explicit mass overrides density; analytic inertia tensor for primitives and convex hulls transformed via R I⁻¹ Rᵀ.",
   sleeping:
-    "Per-body canSleep flag with motion threshold and sleepTimeRequired timer; contact/impulse/joint events wake sleeping islands.",
+    "Per-body canSleep flag (default enabled) with motion threshold and sleepTimeRequired timer; contact/impulse/joint events wake sleeping islands.",
   joints:
-    "Single-pass sequential-impulse PGS solver in interleaved order (joints → contacts → soft springs) with configurable velocityIterations and positionIterations.",
+    "Single-pass sequential-impulse PGS solver in interleaved order (joints → contacts → soft springs) with configurable velocityIterations, positionIterations, and velocitySubSteps.",
   queries:
     "Shared WASM typed-array query buffers returning stable user body IDs, hit point, outward surface normal, and ray fraction in [0, 1].",
   determinism:
     "Bit-deterministic across browser and Node in single-threaded (ST) mode on the same WASM binary; MT mode requires COOP/COEP SharedArrayBuffer isolation.",
 };
 
-function toVec3(v?: [number, number, number]): { x: number; y: number; z: number } | undefined {
+function toVec3(
+  v?: [number, number, number],
+): { x: number; y: number; z: number } | undefined {
   if (!v) return undefined;
   return { x: v[0], y: v[1], z: v[2] };
 }
@@ -126,6 +149,10 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
   private readonly world: World;
   private readonly activeWorlds: Set<World>;
   private readonly ownedShapeHandles: number[] = [];
+  private readonly defaultAllowSleeping: boolean;
+  private readonly defaultLinearDamping: number;
+  private readonly defaultAngularDamping: number;
+  private readonly disclosed: DisclosedEngineSettings;
   private nextJointId = 1;
   private destroyed = false;
 
@@ -134,11 +161,16 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
     capabilities: Record<EngineCapability, CapabilityReport>,
     world: World,
     activeWorlds: Set<World>,
+    disclosed: DisclosedEngineSettings,
   ) {
     this.adapterId = adapterId;
     this.capabilities = capabilities;
     this.world = world;
     this.activeWorlds = activeWorlds;
+    this.disclosed = disclosed;
+    this.defaultAllowSleeping = disclosed.allowSleeping;
+    this.defaultLinearDamping = disclosed.linearDamping;
+    this.defaultAngularDamping = disclosed.angularDamping;
   }
 
   private assertCapability(cap: EngineCapability): void {
@@ -155,6 +187,12 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
   private assertAlive(): void {
     if (this.destroyed) {
       throw new Error(`AdapterWorld (${this.adapterId}) has been destroyed.`);
+    }
+  }
+
+  private addDifferenceOnce(note: string): void {
+    if (!this.disclosed.differencesFromRequested.includes(note)) {
+      this.disclosed.differencesFromRequested.push(note);
     }
   }
 
@@ -228,6 +266,32 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
     const size = config.size ?? [1, 1, 1];
     const normal = config.normal ?? [0, 1, 0];
 
+    const sFriction = config.sFriction ?? config.friction;
+    const kFriction = config.kFriction ?? config.friction;
+    const linearDamping = config.linearDamping ?? this.defaultLinearDamping;
+    const angularDamping = config.angularDamping ?? this.defaultAngularDamping;
+    const canSleep =
+      config.canSleep !== undefined
+        ? config.canSleep
+        : this.defaultAllowSleeping;
+
+    if (
+      config.frictionCombineRule &&
+      config.frictionCombineRule !== "multiply"
+    ) {
+      this.addDifferenceOnce(
+        `Gearbox3D combines friction with sqrt(f1 * f2) rather than requested "${config.frictionCombineRule}".`,
+      );
+    }
+    if (
+      config.restitutionCombineRule &&
+      config.restitutionCombineRule !== "max"
+    ) {
+      this.addDifferenceOnce(
+        `Gearbox3D combines restitution with max(e1, e2) rather than requested "${config.restitutionCombineRule}".`,
+      );
+    }
+
     this.world.createBody({
       id: config.id,
       type: bodyType,
@@ -251,10 +315,13 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
       nz: normal[2],
       density: config.mass === undefined ? (config.density ?? 1.0) : undefined,
       mass: config.mass,
+      gscale: config.gravityScale,
+      linearDamping,
+      angularDamping,
       restitution: config.restitution,
-      sFriction: config.sFriction,
-      kFriction: config.kFriction,
-      canSleep: config.canSleep,
+      sFriction,
+      kFriction,
+      canSleep,
       isSensor: config.isSensor,
       buoyancy: config.buoyancy,
       aerodynamics: config.aerodynamics,
@@ -306,6 +373,29 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
       throw new Error("Joint requires valid bodyAId and bodyBId.");
     }
 
+    let frequencyHz = config.frequencyHz;
+    let dampingRatio = config.dampingRatio;
+    if (
+      config.type === "spring" &&
+      frequencyHz === undefined &&
+      config.stiffness !== undefined
+    ) {
+      const mA = bodyA.type === BODY_TYPES.DYNAMIC_OBJECT ? bodyA.mass : 0;
+      const mB = bodyB.type === BODY_TYPES.DYNAMIC_OBJECT ? bodyB.mass : 0;
+      const mEff =
+        mA > 0 && mB > 0
+          ? (mA * mB) / (mA + mB)
+          : mA > 0
+            ? mA
+            : mB > 0
+              ? mB
+              : 1.0;
+      const omega = Math.sqrt(Math.max(0, config.stiffness) / mEff);
+      frequencyHz = omega / (2 * Math.PI);
+      dampingRatio =
+        omega > 1e-9 ? (config.damping ?? 0) / (2 * mEff * omega) : 0;
+    }
+
     const common = {
       id: jointId,
       anchorA: toVec3(config.anchorA),
@@ -315,8 +405,8 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
       axisB: toVec3(config.axisB),
       worldAxis: toVec3(config.worldAxis),
       length: config.length,
-      frequencyHz: config.frequencyHz,
-      dampingRatio: config.dampingRatio,
+      frequencyHz,
+      dampingRatio,
       enableLimit: config.enableLimit,
       lowerAngle: config.lowerAngle,
       upperAngle: config.upperAngle,
@@ -378,6 +468,7 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
   setGravity(x: number, y: number, z: number): void {
     this.assertAlive();
     this.world.setGravity(x, y, z);
+    this.disclosed.gravity = [x, y, z];
   }
 
   step(): void {
@@ -419,6 +510,46 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
     return this.world.getBodyCount();
   }
 
+  getActiveBodyCount(): number {
+    this.assertAlive();
+    let count = 0;
+    this.world.iterateBodies((b) => {
+      if (b.type === BODY_TYPES.DYNAMIC_OBJECT && !b.isSleeping) {
+        count++;
+      }
+    });
+    return count;
+  }
+
+  getSleepingBodyCount(): number {
+    this.assertAlive();
+    let count = 0;
+    this.world.iterateBodies((b) => {
+      if (b.type === BODY_TYPES.DYNAMIC_OBJECT && b.isSleeping) {
+        count++;
+      }
+    });
+    return count;
+  }
+
+  getBodyMassProperties(id: number): AdapterBodyMassProperties | null {
+    this.assertAlive();
+    const b = this.world.getBodyById(id);
+    if (!b) return null;
+    const floats = this.world.bodyFloats;
+    const invIx = floats.get(b.index, BODY_INV_IX_OFFSET);
+    const invIy = floats.get(b.index, BODY_INV_IY_OFFSET);
+    const invIz = floats.get(b.index, BODY_INV_IZ_OFFSET);
+    return {
+      mass: b.mass,
+      inertiaDiag: [
+        invIx > 1e-8 ? 1 / invIx : 0,
+        invIy > 1e-8 ? 1 / invIy : 0,
+        invIz > 1e-8 ? 1 / invIz : 0,
+      ],
+    };
+  }
+
   raycast(
     x1: number,
     y1: number,
@@ -458,6 +589,14 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
       .map((b) => b.id ?? b.internalId);
   }
 
+  queryRadius(x: number, y: number, z: number, radius: number): number[] {
+    this.assertAlive();
+    this.assertCapability("spatial-queries");
+    return this.world
+      .queryRadius(x, y, z, radius)
+      .map((b) => b.id ?? b.internalId);
+  }
+
   queryRadiusBatch(
     queries: Array<{ x: number; y: number; z: number; radius: number }>,
   ): number[][] {
@@ -466,6 +605,15 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
     return this.world
       .queryRadiusBatch(queries)
       .map((hits) => hits.map((b) => b.id ?? b.internalId));
+  }
+
+  getEffectiveSettings(): DisclosedEngineSettings {
+    this.assertAlive();
+    return {
+      ...this.disclosed,
+      gravity: [...this.disclosed.gravity] as [number, number, number],
+      differencesFromRequested: [...this.disclosed.differencesFromRequested],
+    };
   }
 
   getMemoryUsage(): number {
@@ -492,10 +640,12 @@ export interface Gearbox3DAdapterOptions {
 }
 
 export class Gearbox3DAdapter implements PhysicsEngineAdapter {
-  readonly id = "gearbox3d";
+  readonly id = "gearbox3d" as const;
   readonly name = "Gearbox3D";
-  readonly version = "0.1.1";
+  readonly version = BUILD_METADATA.packageVersion || "0.1.1";
   readonly license = "ISC";
+  readonly packageName = "gearbox3d";
+  readonly supportsMultithreading = true;
   readonly capabilities: Record<EngineCapability, CapabilityReport>;
   readonly translation: EngineTranslationSpec = GEARBOX3D_TRANSLATION;
 
@@ -504,44 +654,80 @@ export class Gearbox3DAdapter implements PhysicsEngineAdapter {
     mode?: "auto" | "st" | "mt";
   }) => Promise<LoadedEngineResult>;
   private readonly activeWorlds = new Set<World>();
+  private actualMode: "st" | "mt" = "st";
+  private threads = 1;
+  private startupMs = 0;
 
   constructor(options: Gearbox3DAdapterOptions = {}) {
     this.engine = options.engine ?? null;
     this.loader = options.loader;
     this.capabilities = {
-      ...DEFAULT_CAPABILITIES,
+      ...GEARBOX3D_CAPABILITIES,
       ...(options.capabilityOverrides ?? {}),
     };
   }
 
-  async init(
-    opts: { mode?: "auto" | "st" | "mt" } = {},
-  ): Promise<{ actualMode: "st" | "mt"; crossOriginIsolated: boolean }> {
+  async init(opts: { mode?: "auto" | "st" | "mt" } = {}): Promise<AdapterInitResult> {
+    const requestedMode = opts.mode ?? "auto";
+    const iso = detectRuntimeIsolation();
+    const workerAvailable = typeof Worker !== "undefined";
+    const canRunMt =
+      typeof window !== "undefined" &&
+      iso.crossOriginIsolated &&
+      iso.sharedArrayBuffer &&
+      workerAvailable;
+
     if (this.engine && this.engine.isInitialized) {
-      const iso = detectRuntimeIsolation();
+      this.actualMode = this.engine.mode;
+      this.threads =
+        this.actualMode === "mt" && typeof navigator !== "undefined"
+          ? Math.max(1, Math.min(8, navigator.hardwareConcurrency || 4))
+          : 1;
+      const fallbackReason =
+        requestedMode === "mt" && this.actualMode !== "mt"
+          ? "Gearbox3D WASM is initialized in ST mode (crossOriginIsolated + SharedArrayBuffer + Worker required for MT)."
+          : undefined;
       return {
-        actualMode: this.engine.mode,
+        actualMode: this.actualMode,
         crossOriginIsolated: iso.crossOriginIsolated,
+        workerAvailable,
+        threads: this.threads,
+        startupMs: this.startupMs,
+        ...(fallbackReason ? { fallbackReason } : {}),
       };
     }
 
+    const t0 = nowMs();
+    let loaded: LoadedEngineResult;
     if (this.loader) {
-      const loaded = await this.loader(opts);
-      this.engine = loaded.engine;
-      return {
-        actualMode: loaded.runtime.actualMode,
-        crossOriginIsolated: loaded.runtime.crossOriginIsolated,
-      };
+      loaded = await this.loader(opts);
+    } else if (typeof window !== "undefined") {
+      loaded = await loadBrowserEngine({ mode: requestedMode });
+    } else {
+      loaded = await loadNodeEngine({ mode: "st" });
     }
-
-    const loaded =
-      typeof window !== "undefined"
-        ? await loadBrowserEngine({ mode: opts.mode })
-        : await loadNodeEngine({ mode: "st" });
+    this.startupMs = Math.max(0, nowMs() - t0);
     this.engine = loaded.engine;
+    this.actualMode = loaded.runtime.actualMode;
+    this.threads =
+      this.actualMode === "mt" && typeof navigator !== "undefined"
+        ? Math.max(1, Math.min(8, navigator.hardwareConcurrency || 4))
+        : 1;
+
+    const fallbackReason =
+      requestedMode === "mt" && this.actualMode !== "mt"
+        ? canRunMt
+          ? "Engine initialized in ST mode."
+          : "Runtime lacks crossOriginIsolated + SharedArrayBuffer + Worker required for MT WASM."
+        : undefined;
+
     return {
-      actualMode: loaded.runtime.actualMode,
+      actualMode: this.actualMode,
       crossOriginIsolated: loaded.runtime.crossOriginIsolated,
+      workerAvailable,
+      threads: this.threads,
+      startupMs: this.startupMs,
+      ...(fallbackReason ? { fallbackReason } : {}),
     };
   }
 
@@ -589,21 +775,107 @@ export class Gearbox3DAdapter implements PhysicsEngineAdapter {
     }
 
     const world = this.engine.createWorld();
-    const g = config.gravity ?? [0, -9.81, 0];
+    if (typeof world.setDiagnosticsEnabled === "function") {
+      world.setDiagnosticsEnabled(false);
+    }
+
+    const useDefaults = Boolean(config.useEngineDefaults);
+    const g: [number, number, number] = config.gravity ?? [0, -9.81, 0];
+    const dt = config.dt ?? 1 / 60;
     world.setGravity(g[0], g[1], g[2]);
-    world.setTimeStep(config.dt ?? 1 / 60);
-    if (config.velocityIterations !== undefined) {
-      world.setVelocityIterations(config.velocityIterations);
+    world.setTimeStep(dt);
+
+    let velocityIterations = 8;
+    let positionIterations = 3;
+    let substeps = 1;
+    let hasKrb = true;
+    let allowSleeping = true;
+    let linearDamping = 0;
+    let angularDamping = 0;
+    const differences: string[] = [];
+
+    if (!useDefaults) {
+      if (config.velocityIterations !== undefined) {
+        velocityIterations = config.velocityIterations;
+        world.setVelocityIterations(velocityIterations);
+      }
+      if (config.positionIterations !== undefined) {
+        positionIterations = config.positionIterations;
+        world.setPositionIterations(positionIterations);
+      }
+      const reqSubsteps = config.substeps ?? config.velocitySubSteps;
+      if (reqSubsteps !== undefined) {
+        substeps = Math.max(1, Math.trunc(reqSubsteps));
+        world.setVelocitySubSteps(substeps);
+      }
+      if (config.hasKrb !== undefined) {
+        hasKrb = config.hasKrb;
+        world.setHasKrb(hasKrb);
+      }
+      if (config.allowSleeping !== undefined) {
+        allowSleeping = config.allowSleeping;
+      }
+      if (config.linearDamping !== undefined) {
+        linearDamping = config.linearDamping;
+      }
+      if (config.angularDamping !== undefined) {
+        angularDamping = config.angularDamping;
+      }
+      if (
+        config.restitutionVelocityThreshold !== undefined &&
+        Math.abs(
+          config.restitutionVelocityThreshold - GEARBOX_RESTITUTION_THRESHOLD,
+        ) > 1e-6
+      ) {
+        differences.push(
+          `Gearbox3D uses compiled RESTITUTION_THRESHOLD=${GEARBOX_RESTITUTION_THRESHOLD} m/s rather than requested ${config.restitutionVelocityThreshold} m/s.`,
+        );
+      }
+      if (
+        config.frictionCombineRule &&
+        config.frictionCombineRule !== "multiply"
+      ) {
+        differences.push(
+          `Gearbox3D combines friction via sqrt(f1 * f2) rather than requested "${config.frictionCombineRule}".`,
+        );
+      }
+      if (
+        config.restitutionCombineRule &&
+        config.restitutionCombineRule !== "max"
+      ) {
+        differences.push(
+          `Gearbox3D combines restitution via max(e1, e2) rather than requested "${config.restitutionCombineRule}".`,
+        );
+      }
     }
-    if (config.positionIterations !== undefined) {
-      world.setPositionIterations(config.positionIterations);
-    }
-    if (config.velocitySubSteps !== undefined) {
-      world.setVelocitySubSteps(config.velocitySubSteps);
-    }
-    if (config.hasKrb !== undefined) {
-      world.setHasKrb(config.hasKrb);
-    }
+
+    const specMargin =
+      typeof world.getSpeculativeMargin === "function"
+        ? world.getSpeculativeMargin()
+        : 0.01;
+
+    const disclosed: DisclosedEngineSettings = {
+      engineId: "gearbox3d",
+      engineVersion: this.version,
+      actualMode: this.actualMode,
+      threads: this.threads,
+      dt,
+      gravity: [g[0], g[1], g[2]],
+      velocityIterations,
+      positionIterations,
+      substeps,
+      allowSleeping,
+      linearDamping,
+      angularDamping,
+      restitutionVelocityThreshold: GEARBOX_RESTITUTION_THRESHOLD,
+      frictionCombineRule: "geometric-mean (sqrt(f1 * f2))",
+      restitutionCombineRule: "max(e1, e2)",
+      hasKrb,
+      collisionMarginOrSlop: `slop=${GEARBOX_PENETRATION_SLOP}m, speculativeMargin=${specMargin}m`,
+      timingBoundary:
+        "AdapterWorld.step() -> Gearbox3D World.step() (single fixed dt step, diagnostics disabled, zero render)",
+      differencesFromRequested: differences,
+    };
 
     this.activeWorlds.add(world);
     return new Gearbox3DAdapterWorld(
@@ -611,6 +883,7 @@ export class Gearbox3DAdapter implements PhysicsEngineAdapter {
       this.capabilities,
       world,
       this.activeWorlds,
+      disclosed,
     );
   }
 

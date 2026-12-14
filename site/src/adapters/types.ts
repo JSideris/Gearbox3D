@@ -1,5 +1,9 @@
 import type { EngineCapability } from "../scenarios/types.js";
 
+export type EngineId = "gearbox3d" | "rapier3d" | "jolt";
+
+export type CombineRule = "average" | "min" | "multiply" | "max";
+
 export type AdapterCapabilityStatus = "supported" | "partial" | "unsupported";
 
 export interface CapabilityReport {
@@ -14,6 +18,37 @@ export interface EngineTranslationSpec {
   joints: string;
   queries: string;
   determinism: string;
+}
+
+export interface DisclosedEngineSettings {
+  engineId: EngineId;
+  engineVersion: string;
+  actualMode: "st" | "mt";
+  threads: number;
+  dt: number;
+  gravity: [number, number, number];
+  velocityIterations: number | null;
+  positionIterations: number | null;
+  substeps: number;
+  allowSleeping: boolean;
+  linearDamping: number;
+  angularDamping: number;
+  restitutionVelocityThreshold: number | null;
+  frictionCombineRule: string;
+  restitutionCombineRule: string;
+  hasKrb: boolean;
+  collisionMarginOrSlop: string;
+  timingBoundary: string;
+  differencesFromRequested: string[];
+}
+
+export interface AdapterInitResult {
+  actualMode: "st" | "mt";
+  crossOriginIsolated: boolean;
+  workerAvailable?: boolean;
+  threads?: number;
+  startupMs?: number;
+  fallbackReason?: string;
 }
 
 export class UnsupportedCapabilityError extends Error {
@@ -42,7 +77,15 @@ export interface AdapterWorldConfig {
   velocityIterations?: number;
   positionIterations?: number;
   velocitySubSteps?: number;
+  substeps?: number;
   hasKrb?: boolean;
+  allowSleeping?: boolean;
+  linearDamping?: number;
+  angularDamping?: number;
+  restitutionVelocityThreshold?: number;
+  frictionCombineRule?: CombineRule;
+  restitutionCombineRule?: CombineRule;
+  useEngineDefaults?: boolean;
 }
 
 export interface AdapterBodyConfig {
@@ -75,8 +118,14 @@ export interface AdapterBodyConfig {
   density?: number;
   mass?: number;
   restitution?: number;
+  friction?: number;
   sFriction?: number;
   kFriction?: number;
+  linearDamping?: number;
+  angularDamping?: number;
+  gravityScale?: number;
+  restitutionCombineRule?: CombineRule;
+  frictionCombineRule?: CombineRule;
   canSleep?: boolean;
   isSensor?: boolean;
   buoyancy?: boolean | { linearDrag?: number; angularDrag?: number };
@@ -99,6 +148,9 @@ export interface AdapterJointConfig {
   length?: number;
   frequencyHz?: number;
   dampingRatio?: number;
+  stiffness?: number;
+  damping?: number;
+  collideConnected?: boolean;
   ratio?: number;
   enableLimit?: boolean;
   lowerAngle?: number;
@@ -143,6 +195,11 @@ export interface AdapterBodyVelocity {
   wz: number;
 }
 
+export interface AdapterBodyMassProperties {
+  mass: number;
+  inertiaDiag: [number, number, number];
+}
+
 export interface AdapterRaycastHit {
   bodyId: number | undefined;
   fraction: number;
@@ -165,6 +222,9 @@ export interface AdapterWorld {
   getBodyPose(id: number): AdapterBodyPose | null;
   getBodyVelocity(id: number): AdapterBodyVelocity | null;
   getBodyCount(): number;
+  getActiveBodyCount(): number;
+  getSleepingBodyCount(): number;
+  getBodyMassProperties(id: number): AdapterBodyMassProperties | null;
   raycast(
     x1: number,
     y1: number,
@@ -181,9 +241,11 @@ export interface AdapterWorld {
     maxY: number,
     maxZ: number,
   ): number[];
+  queryRadius(x: number, y: number, z: number, radius: number): number[];
   queryRadiusBatch(
     queries: Array<{ x: number; y: number; z: number; radius: number }>,
   ): number[][];
+  getEffectiveSettings(): DisclosedEngineSettings;
   getMemoryUsage(): number;
   destroy(): void;
 }
@@ -194,17 +256,16 @@ export interface CapabilityCheckResult {
 }
 
 export interface PhysicsEngineAdapter {
-  readonly id: string;
+  readonly id: EngineId | string;
   readonly name: string;
   readonly version: string;
   readonly license: string;
+  readonly packageName: string;
+  readonly supportsMultithreading: boolean;
   readonly capabilities: Record<EngineCapability, CapabilityReport>;
   readonly translation: EngineTranslationSpec;
 
-  init(opts?: { mode?: "auto" | "st" | "mt" }): Promise<{
-    actualMode: "st" | "mt";
-    crossOriginIsolated: boolean;
-  }>;
+  init(opts?: { mode?: "auto" | "st" | "mt" }): Promise<AdapterInitResult>;
   supports(required: EngineCapability[]): CapabilityCheckResult;
   createWorld(config?: AdapterWorldConfig): AdapterWorld;
   getMemoryBytes?(): number;

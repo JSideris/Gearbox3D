@@ -1,4 +1,11 @@
 import type { Gearbox3D } from "../../../typescript/src/engine.js";
+import type { EngineId } from "../adapters/types.js";
+import type {
+  BenchmarkProfile,
+  BenchmarkSuiteOptions,
+  BenchmarkSuiteReportV1,
+} from "../benchmarks/types.js";
+import type { TrackedResourceCounts } from "../renderer/types.js";
 
 export interface GearboxSiteTestHook {
   readonly scenarioId: string;
@@ -49,13 +56,7 @@ export interface GearboxSiteTestHook {
     wasmHeapBytes: number;
     worldEstimatedBytes: number;
   };
-  getResourceCounts(): {
-    geometries: number;
-    materials: number;
-    textures: number;
-    listeners: number;
-    observers: number;
-  };
+  getResourceCounts(): TrackedResourceCounts;
   dispose(): void;
   // Additive Phase 2 inspection & workbench hooks
   listScenarioIds?(): string[];
@@ -100,10 +101,33 @@ export interface GearboxSiteTestHook {
   }): unknown;
 }
 
+export interface GearboxBenchTestHook {
+  listWorkloadIds(): string[];
+  listEngineIds(): EngineId[];
+  getCapabilityRowsCount(): number;
+  runSuite(opts?: BenchmarkSuiteOptions): Promise<BenchmarkSuiteReportV1>;
+  getLastReport(): BenchmarkSuiteReportV1 | null;
+  getLastCsv(): string;
+  startVisualComparison(opts?: {
+    workloadId?: string;
+    engines?: EngineId[];
+    profile?: BenchmarkProfile;
+    seed?: number;
+  }): Promise<{ engines: EngineId[]; step: number }>;
+  stepVisualComparison(steps: number): {
+    step: number;
+    perEngineSteps: Record<string, number>;
+    poses: Record<string, unknown>;
+  };
+  getVisualResourceCounts(): TrackedResourceCounts;
+  dispose(): void;
+}
+
 declare global {
   interface Window {
     gearbox3d?: Gearbox3D;
     gearbox3dStandalone?: unknown;
     __gearboxSiteTest?: GearboxSiteTestHook;
+    __gearboxBenchTest?: GearboxBenchTestHook;
   }
 }

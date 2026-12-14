@@ -146,6 +146,41 @@ function assertCssBundleIntegrity(distSiteDir) {
   }
 }
 
+function assertPhase4BuildIsolation(distSiteDir) {
+  for (const lic of ["rapier-LICENSE.txt", "jolt-LICENSE.txt"]) {
+    const licPath = path.join(distSiteDir, lic);
+    assert.ok(fs.existsSync(licPath), `Expected license artifact dist/site/${lic}`);
+    assert.ok(
+      fs.readFileSync(licPath, "utf8").trim().length > 100,
+      `Expected non-empty license artifact dist/site/${lic}`,
+    );
+  }
+
+  const chunksDir = path.join(distSiteDir, "assets", "chunks");
+  assert.ok(fs.existsSync(chunksDir), "Expected dist/site/assets/chunks/ directory");
+  const chunkFiles = fs.readdirSync(chunksDir).filter((f) => f.endsWith(".js"));
+  assert.ok(
+    chunkFiles.some((f) => /rapier/i.test(f)),
+    `Expected lazy Rapier chunk under dist/site/assets/chunks/, found: ${chunkFiles.join(", ")}`,
+  );
+  assert.ok(
+    chunkFiles.some((f) => /jolt/i.test(f)),
+    `Expected lazy Jolt chunk under dist/site/assets/chunks/, found: ${chunkFiles.join(", ")}`,
+  );
+
+  for (const entry of ["home.js", "examples.js", "docs.js"]) {
+    const content = fs.readFileSync(
+      path.join(distSiteDir, "assets", entry),
+      "utf8",
+    );
+    assert.equal(
+      /rapier|jolt/i.test(content),
+      false,
+      `Bundle ${entry} must never reference Rapier or Jolt chunks`,
+    );
+  }
+}
+
 async function test() {
   let embeddedServer = null;
   let browser = null;
@@ -153,6 +188,7 @@ async function test() {
   try {
     const distSite = path.resolve(__dirname, "../dist/site");
     assertCssBundleIntegrity(distSite);
+    assertPhase4BuildIsolation(distSite);
 
     if (process.env.SMOKE_AUTO_SERVE === "1") {
       embeddedServer = await startEmbeddedServer(distSite, 0);
@@ -175,6 +211,10 @@ async function test() {
       // Home route full interactive check
       const homePage = await browser.newPage({ viewport: { width, height: 900 } });
       const homeErrors = attachErrorCollectors(homePage);
+      const homeThirdPartyReqs = [];
+      homePage.on("request", (req) => {
+        if (/rapier|jolt/i.test(req.url())) homeThirdPartyReqs.push(req.url());
+      });
       const homeRes = await homePage.goto(`${origin}${BASE_PATH}/`);
       assert.equal(homeRes.status(), 200);
 
@@ -225,12 +265,21 @@ async function test() {
       await homePage.keyboard.press("Escape");
       assert.equal(await homePage.locator("#lab.big").count(), 0);
       assert.deepEqual(homeErrors, []);
+      assert.deepEqual(
+        homeThirdPartyReqs,
+        [],
+        `Home route must never fetch Rapier/Jolt chunks: ${homeThirdPartyReqs.join(", ")}`,
+      );
       await homePage.close();
 
       // Verify remaining 3 routes (Examples, Benchmarks, Docs) at both 1440px and 390px
       for (const { path: routePath, route } of ROUTES.slice(1)) {
         const page = await browser.newPage({ viewport: { width, height: 900 } });
         const errors = attachErrorCollectors(page);
+        const thirdPartyReqs = [];
+        page.on("request", (req) => {
+          if (/rapier|jolt/i.test(req.url())) thirdPartyReqs.push(req.url());
+        });
         const res = await page.goto(`${origin}${BASE_PATH}${routePath}`);
         assert.equal(res.status(), 200, `Expected 200 for ${routePath}`);
 
@@ -268,6 +317,11 @@ async function test() {
           `Route ${routePath} overflowed horizontally at width ${width}`,
         );
         assert.deepEqual(errors, [], `Errors on ${routePath} @ ${width}px`);
+        assert.deepEqual(
+          thirdPartyReqs,
+          [],
+          `Route ${routePath} @ ${width}px must not eagerly load Rapier/Jolt chunks: ${thirdPartyReqs.join(", ")}`,
+        );
         await page.close();
       }
     }
@@ -779,7 +833,164 @@ async function test() {
       }
     }
 
-    console.log("All multi-route desktop/mobile Playwright smoke, parity, Phase 2 & Phase 3 E2E tests PASSED!");
+    // 7. Phase 4 Exit Check: 3-Engine Capability Matrix, License Links, Lazy Load,
+    //    12-Benchmark Suite Execution, Disclosed Settings Inspector, Failure/Unsupported Exclusion,
+    //    Raw JSON/CSV Exports & Synchronized Visual Comparison with Zero-Leak Disposal
+    {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errors = attachErrorCollectors(page);
+      const eagerThirdParty = [];
+      let suiteStarted = false;
+      page.on("request", (req) => {
+        if (!suiteStarted && /rapier|jolt/i.test(req.url())) {
+          eagerThirdParty.push(req.url());
+        }
+      });
+
+      const res = await page.goto(`${origin}${BASE_PATH}/benchmarks/`);
+      assert.equal(res.status(), 200);
+      await page.waitForFunction(() => Boolean(window.__gearboxBenchTest));
+
+      // Verify initial page renders 3-engine capability matrix without eager third-party WASM load
+      assert.deepEqual(
+        eagerThirdParty,
+        [],
+        `Benchmarks page eagerly loaded third-party WASM before run: ${eagerThirdParty.join(", ")}`,
+      );
+      const capInfo = await page.evaluate(() => ({
+        rows: window.__gearboxBenchTest.getCapabilityRowsCount(),
+        workloads: window.__gearboxBenchTest.listWorkloadIds(),
+        engines: window.__gearboxBenchTest.listEngineIds(),
+        licenseHrefs: Array.from(
+          document.querySelectorAll('.bench-license-strip a[href]'),
+        ).map((a) => a.getAttribute("href")),
+      }));
+      assert.ok(capInfo.rows >= 15, `Expected >= 15 capability rows, got ${capInfo.rows}`);
+      assert.equal(capInfo.workloads.length, 12);
+      assert.deepEqual(capInfo.engines, ["gearbox3d", "rapier3d", "jolt"]);
+      assert.ok(capInfo.licenseHrefs.includes("../rapier-LICENSE.txt"));
+      assert.ok(capInfo.licenseHrefs.includes("../jolt-LICENSE.txt"));
+
+      // Confirm both static license files resolve HTTP 200 under /Gearbox3D/
+      for (const lic of ["rapier-LICENSE.txt", "jolt-LICENSE.txt"]) {
+        const licRes = await page.request.get(`${origin}${BASE_PATH}/${lic}`);
+        assert.equal(licRes.status(), 200, `Expected HTTP 200 for /${lic}`);
+      }
+
+      // Run all 12 benchmarks across all 3 engines in Chromium (Formal Timing, zero render)
+      suiteStarted = true;
+      const report = await page.evaluate(() =>
+        window.__gearboxBenchTest.runSuite({
+          engines: ["gearbox3d", "rapier3d", "jolt"],
+          profile: "matched-workload",
+          requestedMode: "st",
+          trials: 1,
+          seed: 1,
+        }),
+      );
+      assert.equal(report.schemaVersion, 1);
+      assert.equal(report.workloads.length, 12);
+      assert.equal(report.results.length, 36);
+      assert.ok(report.build.wasmStSha256.length === 64);
+      assert.ok(report.build.engines.rapier3d.bundleSha256.length === 64);
+      assert.ok(report.build.engines.jolt.bundleSha256.length === 64);
+      assert.equal(report.environment.runtime, "browser");
+
+      // Verify ranking exclusion invariant: non-passed cells MUST have rank === null
+      for (const r of report.results) {
+        if (r.status !== "passed") {
+          assert.equal(
+            r.rank,
+            null,
+            `Non-passed result ${r.workloadId}/${r.engineId} (${r.status}) must have rank=null`,
+          );
+          assert.ok(r.rankingExclusionReason);
+        } else {
+          assert.ok(typeof r.rank === "number" && r.rank >= 1);
+          assert.ok(r.disclosedSettings && r.disclosedSettings.engineId === r.engineId);
+        }
+      }
+
+      // Inspect disclosed settings drawer in UI
+      const firstInspectBtn = page.locator(".bench-inspect-btn").first();
+      await firstInspectBtn.click();
+      assert.equal(await firstInspectBtn.getAttribute("aria-expanded"), "true");
+      const openDrawerText = await page.locator(".bench-inspector-row:not([hidden])").first().textContent();
+      assert.match(openDrawerText || "", /Disclosed Engine Settings/);
+      assert.match(openDrawerText || "", /Timing Boundary/);
+
+      // Verify CSV export completeness
+      const csvText = await page.evaluate(() => window.__gearboxBenchTest.getLastCsv());
+      const csvLines = csvText.trim().split("\n");
+      assert.ok(csvLines[0].startsWith("schema_version,created_at,profile,"));
+      assert.equal(csvLines.length, 37, `Expected 1 header + 36 trial/status rows, got ${csvLines.length}`);
+
+      // Verify MT-only mode marks ST-only engines unsupported and excludes from ranking
+      const mtReport = await page.evaluate(() =>
+        window.__gearboxBenchTest.runSuite({
+          workloadIds: ["elastic-sphere-bounce"],
+          engines: ["gearbox3d", "rapier3d", "jolt"],
+          profile: "matched-workload",
+          requestedMode: "mt",
+          trials: 1,
+          seed: 1,
+        }),
+      );
+      for (const r of mtReport.results) {
+        if (r.engineId === "rapier3d" || r.engineId === "jolt") {
+          assert.equal(r.status, "unsupported");
+          assert.equal(r.rank, null);
+        }
+      }
+
+      // Verify Synchronized Visual Comparison steps all 3 engines in lockstep and disposes cleanly
+      const cmpInit = await page.evaluate(() =>
+        window.__gearboxBenchTest.startVisualComparison({
+          workloadId: "elastic-sphere-bounce",
+          engines: ["gearbox3d", "rapier3d", "jolt"],
+          profile: "matched-workload",
+          seed: 1,
+        }),
+      );
+      assert.deepEqual(cmpInit.engines, ["gearbox3d", "rapier3d", "jolt"]);
+      const cmpStepped = await page.evaluate(() =>
+        window.__gearboxBenchTest.stepVisualComparison(10),
+      );
+      assert.equal(cmpStepped.step, 10);
+      assert.deepEqual(cmpStepped.perEngineSteps, {
+        gearbox3d: 10,
+        rapier3d: 10,
+        jolt: 10,
+      });
+
+      // Verify zero horizontal overflow in Visual Comparison mode & after dispose
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        "Benchmarks visual comparison overflowed horizontally at 1440px",
+      );
+
+      const cmpCountsAfterDispose = await page.evaluate(() => {
+        window.__gearboxBenchTest.dispose();
+        return window.__gearboxBenchTest.getVisualResourceCounts();
+      });
+      assert.deepEqual(cmpCountsAfterDispose, {
+        geometries: 0,
+        materials: 0,
+        textures: 0,
+        listeners: 0,
+        observers: 0,
+      });
+
+      assert.deepEqual(errors, []);
+      console.log(
+        `Phase 4 Cross-Engine Benchmarks Exit Check PASSED (12 workloads x 3 engines = 36 cells, visual compare zero-leak disposal)`,
+      );
+      await page.close();
+    }
+
+    console.log("All multi-route desktop/mobile Playwright smoke, parity, Phase 2, Phase 3 & Phase 4 E2E tests PASSED!");
   } finally {
     if (browser) await browser.close();
     if (embeddedServer) {
