@@ -60,6 +60,7 @@ function testDomAndThreeFreeModules() {
     "site/src/scenarios/flagship",
     "site/src/scenarios/catalogue",
     "site/src/adapters/cannon",
+    "site/src/benchmarks/workloads/extended",
   ];
   const explicitFiles = [
     "site/src/benchmarks/workloads/extended.ts",
