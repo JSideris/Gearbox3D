@@ -19,7 +19,8 @@ permissions:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    # Match pages/ci runners; ubuntu-latest is 26.04 and breaks Playwright 1.56.1.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
