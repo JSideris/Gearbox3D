@@ -1,8 +1,13 @@
 import { Gearbox3DDebugRenderer } from "../../../typescript/src/DebugRenderer.js";
 import { resolveBodyByStableId } from "../runner/body-inspector.js";
+import type {
+  DiagnosticSnapshot,
+  RewindFrame,
+} from "../runner/rewind-buffer.js";
 import type { ScenarioRunner } from "../runner/scenario-runner.js";
 import type { CameraPreset } from "../scenarios/types.js";
 import { ViewportCameraControls } from "./camera-controls.js";
+import { ISLAND_PALETTE_HEX } from "./scene-visuals/lit-bodies.js";
 import { ViewportSceneVisuals } from "./scene-visuals.js";
 import type {
   InteractionMode,
@@ -49,6 +54,8 @@ export class ViewportRenderer {
   private selectedBodyId: number | null = null;
   private followBodyId: number | null = null;
   private queryVisuals: QueryVisuals | null = null;
+  private rewindFrame: RewindFrame | null = null;
+  private readonly scratchIslandColors = new Map<number, number>();
   private disposed = false;
 
   constructor(options: ViewportRendererOptions) {
@@ -65,6 +72,12 @@ export class ViewportRenderer {
         options.overlays?.sleepingState ?? this.mode === "interactive",
       queryHits: options.overlays?.queryHits ?? false,
       selectionHighlight: options.overlays?.selectionHighlight ?? true,
+      contacts: options.overlays?.contacts ?? false,
+      islands: options.overlays?.islands ?? false,
+      bvhBounds: options.overlays?.bvhBounds ?? false,
+      inertiaAxes: options.overlays?.inertiaAxes ?? false,
+      submergedVolumes: options.overlays?.submergedVolumes ?? false,
+      aerodynamics: options.overlays?.aerodynamics ?? false,
     };
 
     this.stage = new ViewportStage({
@@ -160,6 +173,14 @@ export class ViewportRenderer {
     this.queryVisuals = visuals;
   }
 
+  setRewindFrame(frame: RewindFrame | null): void {
+    this.rewindFrame = frame;
+  }
+
+  getOverlays(): Required<ViewportOverlays> {
+    return { ...this.overlays };
+  }
+
   isVisible(): boolean {
     return this.controls.isVisible();
   }
@@ -170,6 +191,7 @@ export class ViewportRenderer {
     this.runner = runner;
     this.selectedBodyId = null;
     this.followBodyId = null;
+    this.rewindFrame = null;
 
     const scenario = runner.getScenario();
     this.controls.setCameraPreset(scenario.camera);
@@ -232,9 +254,54 @@ export class ViewportRenderer {
 
     const t = Math.max(0, Math.min(1, alpha));
     const isDebug = this.mode === "debug";
+    const anyDiagOverlay =
+      this.overlays.contacts ||
+      this.overlays.islands ||
+      this.overlays.bvhBounds ||
+      this.overlays.inertiaAxes ||
+      this.overlays.submergedVolumes ||
+      this.overlays.aerodynamics;
 
-    if (!isDebug) {
-      this.visuals.syncLit(world, t, this.overlays.sleepingState);
+    let diagSnapshot: DiagnosticSnapshot | null = null;
+    if (this.rewindFrame) {
+      diagSnapshot = anyDiagOverlay ? (this.rewindFrame.diagnostics ?? null) : null;
+    } else if (anyDiagOverlay && this.runner.getDiagnosticsEnabled()) {
+      diagSnapshot = this.runner.getDiagnosticsSnapshot();
+    }
+
+    this.scratchIslandColors.clear();
+    if (this.overlays.islands && diagSnapshot && diagSnapshot.islands.length > 0) {
+      const palLen = ISLAND_PALETTE_HEX.length;
+      for (let i = 0; i < diagSnapshot.islands.length; i++) {
+        const entry = diagSnapshot.islands[i];
+        if (entry.islandIndex >= 0) {
+          this.scratchIslandColors.set(
+            entry.bodyId,
+            ISLAND_PALETTE_HEX[entry.islandIndex % palLen],
+          );
+        }
+      }
+    }
+    const islandColorMap =
+      this.scratchIslandColors.size > 0 ? this.scratchIslandColors : null;
+
+    if (this.rewindFrame) {
+      if (!isDebug) {
+        this.visuals.syncLitRewind(
+          this.rewindFrame,
+          this.overlays.sleepingState,
+          islandColorMap,
+        );
+      } else if (this.debugRenderer) {
+        this.debugRenderer.sync(1.0);
+      }
+    } else if (!isDebug) {
+      this.visuals.syncLit(
+        world,
+        t,
+        this.overlays.sleepingState,
+        islandColorMap,
+      );
     } else if (this.debugRenderer) {
       this.debugRenderer.sync(t);
     }
@@ -249,7 +316,11 @@ export class ViewportRenderer {
       this.overlays.selectionHighlight,
     );
     this.visuals.syncDragLine(this.runner.getActiveDragLine());
-    this.visuals.syncQueryVisuals(this.queryVisuals, this.overlays.queryHits);
+    this.visuals.syncQueryVisuals(
+      this.queryVisuals ?? this.runner.getQueryVisuals(),
+      this.overlays.queryHits,
+    );
+    this.visuals.syncDiagnostics(diagSnapshot, this.overlays);
 
     // Follow-selection camera target tracking
     if (this.followBodyId !== null) {
@@ -325,5 +396,7 @@ export class ViewportRenderer {
     this.selectedBodyId = null;
     this.followBodyId = null;
     this.queryVisuals = null;
+    this.rewindFrame = null;
+    this.scratchIslandColors.clear();
   }
 }

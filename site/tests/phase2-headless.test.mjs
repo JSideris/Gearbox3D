@@ -272,10 +272,9 @@ function testRegistryCompleteness() {
     "box-tower",
     "sphere-drop",
   ];
-  assert.equal(
-    SCENARIO_REGISTRY.size,
-    13,
-    `Expected 13 registered scenarios, got ${SCENARIO_REGISTRY.size}`,
+  assert.ok(
+    SCENARIO_REGISTRY.size >= 30,
+    `Expected >= 30 registered scenarios, got ${SCENARIO_REGISTRY.size}`,
   );
   for (const id of expectedIds) {
     const sc = getScenario(id);

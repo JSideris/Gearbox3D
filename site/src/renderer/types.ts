@@ -43,6 +43,12 @@ export interface ViewportOverlays {
   sleepingState?: boolean;
   queryHits?: boolean;
   selectionHighlight?: boolean;
+  contacts?: boolean;
+  islands?: boolean;
+  bvhBounds?: boolean;
+  inertiaAxes?: boolean;
+  submergedVolumes?: boolean;
+  aerodynamics?: boolean;
 }
 
 export interface QueryVisuals {

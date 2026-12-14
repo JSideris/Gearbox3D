@@ -59,6 +59,30 @@ export interface ExamplesDom {
   waterCheck: HTMLInputElement | null;
   sleepTintCheck: HTMLInputElement | null;
   gridCheck: HTMLInputElement | null;
+  ovContactsCheck: HTMLInputElement | null;
+  ovIslandsCheck: HTMLInputElement | null;
+  ovBvhCheck: HTMLInputElement | null;
+  ovInertiaCheck: HTMLInputElement | null;
+  ovBuoyancyCheck: HTMLInputElement | null;
+  ovAeroCheck: HTMLInputElement | null;
+
+  // Optional Phase 3 regression, rewind & reproduction controls
+  pauseOnFailCheck: HTMLInputElement | null;
+  stepBack1Btn: HTMLButtonElement | null;
+  stepBack10Btn: HTMLButtonElement | null;
+  rewindSlider: HTMLInputElement | null;
+  rewindStatus: HTMLElement | null;
+  resumeReplayBtn: HTMLButtonElement | null;
+  returnLiveBtn: HTMLButtonElement | null;
+  exportReproJsonBtn: HTMLButtonElement | null;
+  copyReproUrlBtn: HTMLButtonElement | null;
+  importReproBtn: HTMLButtonElement | null;
+  importDrawer: HTMLElement | null;
+  importText: HTMLTextAreaElement | null;
+  importFile: HTMLInputElement | null;
+  importApplyBtn: HTMLButtonElement | null;
+  importError: HTMLElement | null;
+  failureBanner: HTMLElement | null;
 
   // Optional status & badges
   banner: HTMLElement | null;
@@ -129,6 +153,29 @@ export function queryExamplesDom(root: Document = document): ExamplesDom | null 
   const waterCheck = root.querySelector<HTMLInputElement>("#ex-water");
   const sleepTintCheck = root.querySelector<HTMLInputElement>("#ex-sleep-tint");
   const gridCheck = root.querySelector<HTMLInputElement>("#ex-grid");
+  const ovContactsCheck = root.querySelector<HTMLInputElement>("#ex-ov-contacts");
+  const ovIslandsCheck = root.querySelector<HTMLInputElement>("#ex-ov-islands");
+  const ovBvhCheck = root.querySelector<HTMLInputElement>("#ex-ov-bvh");
+  const ovInertiaCheck = root.querySelector<HTMLInputElement>("#ex-ov-inertia");
+  const ovBuoyancyCheck = root.querySelector<HTMLInputElement>("#ex-ov-buoyancy");
+  const ovAeroCheck = root.querySelector<HTMLInputElement>("#ex-ov-aero");
+
+  const pauseOnFailCheck = root.querySelector<HTMLInputElement>("#ex-pause-on-fail");
+  const stepBack1Btn = root.querySelector<HTMLButtonElement>("#ex-step-back1");
+  const stepBack10Btn = root.querySelector<HTMLButtonElement>("#ex-step-back10");
+  const rewindSlider = root.querySelector<HTMLInputElement>("#ex-rewind-slider");
+  const rewindStatus = root.querySelector<HTMLElement>("#ex-rewind-status");
+  const resumeReplayBtn = root.querySelector<HTMLButtonElement>("#ex-resume-replay");
+  const returnLiveBtn = root.querySelector<HTMLButtonElement>("#ex-return-live");
+  const exportReproJsonBtn = root.querySelector<HTMLButtonElement>("#ex-export-repro-json");
+  const copyReproUrlBtn = root.querySelector<HTMLButtonElement>("#ex-copy-repro-url");
+  const importReproBtn = root.querySelector<HTMLButtonElement>("#ex-import-repro-btn");
+  const importDrawer = root.querySelector<HTMLElement>("#ex-import-repro-drawer");
+  const importText = root.querySelector<HTMLTextAreaElement>("#ex-import-repro-text");
+  const importFile = root.querySelector<HTMLInputElement>("#ex-import-repro-file");
+  const importApplyBtn = root.querySelector<HTMLButtonElement>("#ex-import-repro-apply");
+  const importError = root.querySelector<HTMLElement>("#ex-import-repro-error");
+  const failureBanner = root.querySelector<HTMLElement>("#ex-failure-banner");
 
   const banner = root.querySelector<HTMLElement>("#ex-banner");
   const titleEl = root.querySelector<HTMLElement>("#ex-title");
@@ -239,6 +286,28 @@ export function queryExamplesDom(root: Document = document): ExamplesDom | null 
     waterCheck,
     sleepTintCheck,
     gridCheck,
+    ovContactsCheck,
+    ovIslandsCheck,
+    ovBvhCheck,
+    ovInertiaCheck,
+    ovBuoyancyCheck,
+    ovAeroCheck,
+    pauseOnFailCheck,
+    stepBack1Btn,
+    stepBack10Btn,
+    rewindSlider,
+    rewindStatus,
+    resumeReplayBtn,
+    returnLiveBtn,
+    exportReproJsonBtn,
+    copyReproUrlBtn,
+    importReproBtn,
+    importDrawer,
+    importText,
+    importFile,
+    importApplyBtn,
+    importError,
+    failureBanner,
     banner,
     refBadge,
     invSummaryEl,

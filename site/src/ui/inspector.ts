@@ -153,7 +153,12 @@ export class BodyInspectorPanel {
       return;
     }
 
-    const structSig = `body:${snap.stableId}:rev=${runner.getSceneRevision()}:f=${snap.fixtures.length}:j=${snap.joints.length}:sub=${snap.submersion ? 1 : 0}`;
+    const hasDiag =
+      snap.islandId !== undefined ||
+      snap.contactManifolds !== undefined ||
+      snap.buoyancyForces !== undefined ||
+      snap.aeroVectors !== undefined;
+    const structSig = `body:${snap.stableId}:rev=${runner.getSceneRevision()}:f=${snap.fixtures.length}:j=${snap.joints.length}:sub=${snap.submersion ? 1 : 0}:diag=${hasDiag ? 1 : 0}`;
     if (structSig !== this.lastStructureSig) {
       this.lastStructureSig = structSig;
       this.buildDetailDom(snap);
@@ -265,6 +270,21 @@ export class BodyInspectorPanel {
       </div>
 
       ${jointsHtml}
+
+      ${
+        snap.islandId !== undefined ||
+        snap.contactManifolds !== undefined ||
+        snap.buoyancyForces !== undefined ||
+        snap.aeroVectors !== undefined
+          ? `<div class="insp-block" id="ex-insp-diagnostics">
+              <h4>Engine Diagnostics</h4>
+              <div class="insp-kv"><span>Island ID</span><code data-r="diagIsland"></code></div>
+              <div class="insp-diag-list" data-r="diagManifolds"></div>
+              <div class="insp-diag-list" data-r="diagBuoyancy"></div>
+              <div class="insp-diag-list" data-r="diagAero"></div>
+            </div>`
+          : ""
+      }
 
       <div class="insp-block">
         <h4>Fixtures (${snap.fixtures.length})</h4>
@@ -515,6 +535,52 @@ export class BodyInspectorPanel {
         `[data-jrt="${j.jointId}"]`,
       );
       if (rt) rt.textContent = fmtVec3(j.reactionTorque, 1);
+    }
+
+    // Opt-in diagnostic readouts (only present when diagnostics are enabled)
+    if (snap.islandId !== undefined) {
+      set(
+        "diagIsland",
+        snap.islandId !== null ? `#${snap.islandId}` : "None (sleeping/fixed)",
+      );
+    }
+    const manifoldsEl = this.detailEl.querySelector<HTMLElement>(
+      '[data-r="diagManifolds"]',
+    );
+    if (manifoldsEl && snap.contactManifolds) {
+      if (snap.contactManifolds.length === 0) {
+        manifoldsEl.innerHTML =
+          '<div class="insp-kv"><span>Manifolds</span><code>0 active</code></div>';
+      } else {
+        manifoldsEl.innerHTML = snap.contactManifolds
+          .map(
+            (m) =>
+              `<div class="insp-kv"><span>vs #${m.partnerBodyId} (${m.pointCount}pt)</span><code>depth=${fmt(m.maxDepth, 4)}m · J=${fmt(m.totalNormalImpulse, 2)}</code></div>`,
+          )
+          .join("");
+      }
+    }
+    const buoyEl = this.detailEl.querySelector<HTMLElement>(
+      '[data-r="diagBuoyancy"]',
+    );
+    if (buoyEl && snap.buoyancyForces !== undefined) {
+      const bf = snap.buoyancyForces;
+      buoyEl.innerHTML = bf
+        ? `<div class="insp-kv"><span>Buoyancy F / τ</span><code>F=${fmtVec3([bf.buoyantForce.x, bf.buoyantForce.y, bf.buoyantForce.z], 1)} · τ=${fmtVec3([bf.rightingTorque.x, bf.rightingTorque.y, bf.rightingTorque.z], 1)}</code></div>`
+        : "";
+    }
+    const aeroEl = this.detailEl.querySelector<HTMLElement>(
+      '[data-r="diagAero"]',
+    );
+    if (aeroEl && snap.aeroVectors) {
+      aeroEl.innerHTML = snap.aeroVectors
+        .map((a, idx) => {
+          const lift = Math.hypot(a.liftForce.x, a.liftForce.y, a.liftForce.z);
+          const drag = Math.hypot(a.dragForce.x, a.dragForce.y, a.dragForce.z);
+          const aoaDeg = (a.alpha * 180) / Math.PI;
+          return `<div class="insp-kv"><span>Aero[${idx}] ${a.kind}</span><code>L=${fmt(lift, 2)}N · D=${fmt(drag, 2)}N · α=${fmt(aoaDeg, 1)}°</code></div>`;
+        })
+        .join("");
     }
   }
 }

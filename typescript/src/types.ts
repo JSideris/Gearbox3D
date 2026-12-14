@@ -152,3 +152,72 @@ export interface RaycastHit<B = unknown, F = unknown> {
   ny: number;
   nz: number;
 }
+
+export interface DiagnosticContactPoint {
+  bodyIdA: number;
+  bodyIdB: number;
+  fixtureIdA: number;
+  fixtureIdB: number;
+  contactKey: number;
+  point: Vec3Like;
+  normal: Vec3Like;
+  tangent1: Vec3Like;
+  tangent2: Vec3Like;
+  depth: number;
+  normalImpulse: number;
+  tangentImpulse1: number;
+  tangentImpulse2: number;
+}
+
+export interface DiagnosticIslandEntry {
+  bodyId: number;
+  internalId: number;
+  islandIndex: number;
+  isSleeping: boolean;
+  islandBodyCount: number;
+}
+
+export interface DiagnosticBvhNode {
+  nodeIndex: number;
+  depth: number;
+  height: number;
+  isLeaf: boolean;
+  bodyId: number | null;
+  fixtureId: number | null;
+  min: Vec3Like;
+  max: Vec3Like;
+}
+
+export interface DiagnosticInertiaAxes {
+  bodyId: number;
+  internalId: number;
+  center: Vec3Like;
+  mass: number;
+  axisX: Vec3Like;
+  axisY: Vec3Like;
+  axisZ: Vec3Like;
+  moments: [number, number, number];
+}
+
+export interface DiagnosticAeroVector {
+  bodyId: number;
+  kind: "autoDrag" | "dragPanel" | "liftingSurface";
+  worldPos: Vec3Like;
+  liftForce: Vec3Like;
+  dragForce: Vec3Like;
+  relVelocity: Vec3Like;
+  alpha: number;
+  cl: number;
+  cd: number;
+  area: number;
+}
+
+export interface DiagnosticBuoyancyEntry {
+  bodyId: number;
+  volume: number;
+  fraction: number;
+  cob: Vec3Like;
+  buoyantForce: Vec3Like;
+  rightingTorque: Vec3Like;
+  dragForce: Vec3Like;
+}

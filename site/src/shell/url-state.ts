@@ -14,6 +14,7 @@ export interface ExamplesUrlState {
   tab: LowerPanelTab;
   body?: number;
   params?: Record<string, ParameterValue>;
+  repro?: string;
   unknownSceneId?: string;
 }
 
@@ -96,6 +97,8 @@ export function parseExamplesUrlState(
     }
   }
 
+  const rawRepro = params.get("repro")?.trim() || undefined;
+
   return {
     scenarioId,
     presetId: rawPreset,
@@ -106,6 +109,7 @@ export function parseExamplesUrlState(
     tab,
     body,
     params: paramOverrides,
+    repro: rawRepro,
     unknownSceneId,
   };
 }

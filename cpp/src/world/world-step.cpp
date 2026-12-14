@@ -107,6 +107,9 @@ void World::step() {
 
     const float subStepDt = timeStep / static_cast<float>(velocitySubSteps);
     for (int s = 0; s < velocitySubSteps; ++s) {
+        if (diagnosticsEnabled) {
+            diagBuffers.clearFluidStepData();
+        }
         if (s > 0) {
             for (const auto& load : stepLoadsScratch) {
                 liveBodyFloatData[GET_BODY_FDATA_INDEX(load.index, BODY_FDATA_NFX)] += load.fx;
@@ -426,7 +429,10 @@ void World::_colorIslandSprings(Island& island, int bodyCount) {
 
 void World::_buildAndSolveIslands(float dt) {
     const int bodyCount = static_cast<int>(bodiesList.size());
-    if (bodyCount == 0) return;
+    if (bodyCount == 0) {
+        lastIslandCount = 0;
+        return;
+    }
 
     // Load hot SolverData for all bodies
     for (int i = 0; i < bodyCount; ++i) {
@@ -548,6 +554,8 @@ void World::_buildAndSolveIslands(float dt) {
         _colorIslandContacts(island, bodyCount);
         _colorIslandSprings(island, bodyCount);
     }
+
+    lastIslandCount = islandCount;
 
     // Solve velocity constraints across islands (parallelized via ThreadPool when GEARBOX_MT is active)
 #ifdef GEARBOX_MT

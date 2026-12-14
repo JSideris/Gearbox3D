@@ -1,5 +1,6 @@
 import type { Gearbox3D } from "../../../typescript/src/engine.js";
 import type { World } from "../../../typescript/src/world.js";
+import type { PartialAnomalyMonitorConfig } from "../runner/anomaly-monitor.js";
 import type { SeededRng } from "./prng.js";
 
 export type ScenarioCategory =
@@ -75,6 +76,10 @@ export interface InvariantResult {
   unit?: string;
   bodyId?: number;
   message?: string;
+  source?: "scenario" | "monitor";
+  affectedBodyIds?: number[];
+  threshold?: number;
+  window?: string;
 }
 
 export interface CameraPreset {
@@ -146,7 +151,16 @@ export interface ScenarioDefinition {
     jointAnchors?: boolean;
     sleepingState?: boolean;
     waterPlane?: boolean;
+    queryHits?: boolean;
+    contacts?: boolean;
+    islands?: boolean;
+    bvhBounds?: boolean;
+    inertiaAxes?: boolean;
+    submergedVolumes?: boolean;
+    aerodynamics?: boolean;
   };
+  failureSignature?: string;
+  monitors?: PartialAnomalyMonitorConfig;
   sourceFiles: string[];
   docLinks: Array<{ label: string; href: string }>;
   relatedTests: string[];

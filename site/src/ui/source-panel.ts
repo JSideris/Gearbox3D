@@ -62,12 +62,17 @@ export class SourcePanel {
       .map((t) => `<code class="test-ref">${t}</code>`)
       .join(" ");
 
+    const failureSigHtml = scenario.failureSignature
+      ? `<div class="source-failure-sig"><strong>What Failure Looks Like:</strong> <span>${scenario.failureSignature}</span></div>`
+      : "";
+
     this.container.innerHTML = `
       <div class="source-meta">
         <div>
           <strong>Learning Objective:</strong>
           <span>${scenario.learningObjective}</span>
         </div>
+        ${failureSigHtml}
         <div class="source-links">${docLinksHtml}</div>
         ${testsHtml ? `<div class="source-tests"><strong>Related Tests:</strong> ${testsHtml}</div>` : ""}
       </div>

@@ -72,6 +72,32 @@ export interface GearboxSiteTestHook {
   selectBody?(bodyId: number | null): void;
   getSelectedBodyId?(): number | null;
   isReferenceValid?(): boolean;
+  // Additive Phase 3 regression, rewind, repro & diagnostics hooks
+  exportReproReport?(): unknown;
+  buildReproUrl?(): {
+    url: string;
+    token: string;
+    tooLarge: boolean;
+    byteLength: number;
+  };
+  importReproReport?(report: unknown): unknown;
+  getReproVerification?(): unknown;
+  setPauseOnFailure?(enabled: boolean): void;
+  getFirstFailure?(): unknown;
+  rewindTo?(step: number): boolean;
+  getRewindState?(): {
+    active: boolean;
+    rewindStep: number | null;
+    range: { minStep: number; maxStep: number; count: number };
+  };
+  resumeFromRewind?(): void;
+  setDiagnosticsEnabled?(enabled: boolean): void;
+  getDiagnosticsSnapshot?(): unknown;
+  enqueueAction?(action: {
+    step?: number;
+    type: string;
+    payload: Record<string, unknown>;
+  }): unknown;
 }
 
 declare global {

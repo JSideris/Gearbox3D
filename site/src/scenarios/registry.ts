@@ -1,3 +1,15 @@
+import { airGridWindShearScenario } from "./catalogue/air-grid-wind-shear.js";
+import { anisotropicHingeAxisScenario } from "./catalogue/anisotropic-hinge-axis.js";
+import { ballSocketChainScenario } from "./catalogue/ball-socket-chain.js";
+import { cylinderRollAndRestScenario } from "./catalogue/cylinder-roll-and-rest.js";
+import { elasticHeadOnSpheresScenario } from "./catalogue/elastic-head-on-spheres.js";
+import { gearRackAndPinionScenario } from "./catalogue/gear-rack-and-pinion.js";
+import { heavyOnLightStackScenario } from "./catalogue/heavy-on-light-stack.js";
+import { heightfieldBowlCascadeScenario } from "./catalogue/heightfield-bowl-cascade.js";
+import { inclinedFrictionRampScenario } from "./catalogue/inclined-friction-ramp.js";
+import { inertiaAwareHydroDragScenario } from "./catalogue/inertia-aware-hydro-drag.js";
+import { multiIslandSleepStressScenario } from "./catalogue/multi-island-sleep-stress.js";
+import { speculativeBoxContactsScenario } from "./catalogue/speculative-box-contacts.js";
 import { disappearingFloorScenario } from "./disappearing-floor.js";
 import { floatingHullScenario } from "./floating-hull.js";
 import { gliderScenario } from "./glider.js";
@@ -8,6 +20,13 @@ import {
 } from "./home-scenes.js";
 import { interactiveSandboxScenario } from "./interactive-sandbox.js";
 import { loadedSpringScenario } from "./loaded-spring.js";
+import { batchSpatialQueriesScenario } from "./regression/batch-spatial-queries.js";
+import { concaveCornerTrapScenario } from "./regression/concave-corner-trap.js";
+import { multiTurnGearsScenario } from "./regression/multi-turn-gears.js";
+import { offCenterHullNormalsScenario } from "./regression/off-center-hull-normals.js";
+import { rotatedFixtureInertiaScenario } from "./regression/rotated-fixture-inertia.js";
+import { swapAndPopIdentityScenario } from "./regression/swap-and-pop-identity.js";
+import { tiltedCylinderSubmersionScenario } from "./regression/tilted-cylinder-submersion.js";
 import { sevenBoxStackScenario } from "./seven-box-stack.js";
 import {
   jointsShowcaseScenario,
@@ -25,6 +44,7 @@ import type {
 } from "./types.js";
 
 const REGISTERED_SCENARIOS: ScenarioDefinition[] = [
+  // Existing 13 scenarios (unchanged IDs)
   interactiveSandboxScenario,
   sevenBoxStackScenario,
   spinningObliqueBounceScenario,
@@ -38,6 +58,27 @@ const REGISTERED_SCENARIOS: ScenarioDefinition[] = [
   zeroGravityScenario,
   boxTowerScenario,
   sphereDropScenario,
+  // 7 Native-test-backed regression scenarios
+  concaveCornerTrapScenario,
+  offCenterHullNormalsScenario,
+  rotatedFixtureInertiaScenario,
+  multiTurnGearsScenario,
+  tiltedCylinderSubmersionScenario,
+  batchSpatialQueriesScenario,
+  swapAndPopIdentityScenario,
+  // 12 Additional catalogue scenarios (32 total)
+  heavyOnLightStackScenario,
+  inclinedFrictionRampScenario,
+  cylinderRollAndRestScenario,
+  speculativeBoxContactsScenario,
+  elasticHeadOnSpheresScenario,
+  anisotropicHingeAxisScenario,
+  gearRackAndPinionScenario,
+  ballSocketChainScenario,
+  heightfieldBowlCascadeScenario,
+  inertiaAwareHydroDragScenario,
+  airGridWindShearScenario,
+  multiIslandSleepStressScenario,
 ];
 
 export const SCENARIO_REGISTRY: ReadonlyMap<string, ScenarioDefinition> =

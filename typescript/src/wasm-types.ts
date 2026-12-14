@@ -284,6 +284,28 @@ export interface CppWorld {
   getBatchInputView(): Float32Array;
   getBatchExcludeView(): Int32Array;
 
+  // Opt-in read-only diagnostics (optional so partial test mocks remain valid)
+  setDiagnosticsEnabled?(enabled: boolean): void;
+  getDiagnosticsEnabled?(): boolean;
+  collectContactDiagnostics?(): number;
+  collectIslandDiagnostics?(): number;
+  collectBvhDiagnostics?(): number;
+  collectInertiaDiagnostics?(): number;
+  getAeroDiagnosticCount?(): number;
+  getBuoyancyDiagnosticCount?(): number;
+  getDiagHeader?(): Int32Array;
+  getDiagContactIntsView?(): Int32Array;
+  getDiagContactFloatsView?(): Float32Array;
+  getDiagIslandIntsView?(): Int32Array;
+  getDiagBvhIntsView?(): Int32Array;
+  getDiagBvhFloatsView?(): Float32Array;
+  getDiagInertiaIntsView?(): Int32Array;
+  getDiagInertiaFloatsView?(): Float32Array;
+  getDiagAeroIntsView?(): Int32Array;
+  getDiagAeroFloatsView?(): Float32Array;
+  getDiagBuoyancyIntsView?(): Int32Array;
+  getDiagBuoyancyFloatsView?(): Float32Array;
+
   setTimeStep(dt: number): void;
   setGravity(x: number, y: number, z: number): void;
   setVelocityIterations(iters: number): void;

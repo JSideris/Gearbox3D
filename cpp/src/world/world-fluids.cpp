@@ -735,6 +735,11 @@ Submersion3D World::getSubmersion(int bodyId) const {
 void World::_applyBuoyancy(float dt) {
     if (water.density <= 0.0f || buoyantBodies.empty() || dt <= 0.0f) return;
 
+    const void* prevI = diagnosticsEnabled ? diagBuffers.buoyancyInts.data() : nullptr;
+    const void* prevF = diagnosticsEnabled ? diagBuffers.buoyancyFloats.data() : nullptr;
+    const size_t prevISize = diagnosticsEnabled ? diagBuffers.buoyancyInts.size() : 0;
+    const size_t prevFSize = diagnosticsEnabled ? diagBuffers.buoyancyFloats.size() : 0;
+
     for (const auto& kv : buoyantBodies) {
         Body* b = kv.first;
         const BodyBuoyancy3D& cfg = kv.second;
@@ -755,6 +760,7 @@ void World::_applyBuoyancy(float dt) {
         // Hydrodynamic linear & angular drag (clamped to avoid single-step velocity reversal)
         float linDrag = cfg.linearDrag > 0.0f ? cfg.linearDrag : (water.drag ? 1.5f : 0.0f);
         float angDrag = cfg.angularDrag > 0.0f ? cfg.angularDrag : (water.drag ? 1.5f : 0.0f);
+        Vec3 dragForceApplied{};
 
         if (linDrag > 0.0f) {
             Vec3 vRel = (b->getVelocity() + b->getAngularVelocity().cross(rCb)) - water.velocity;
@@ -774,6 +780,7 @@ void World::_applyBuoyancy(float dt) {
                     }
                     b->applyForce(fDrag);
                     b->applyTorque(rCb.cross(fDrag));
+                    dragForceApplied = fDrag;
                 }
             }
         }
@@ -793,6 +800,32 @@ void World::_applyBuoyancy(float dt) {
             Vec3 tDrag = -(worldI * w) * k;
             b->applyTorque(tDrag);
         }
+
+        if (diagnosticsEnabled) {
+            diagBuffers.buoyancyInts.push_back(b->id);
+            diagBuffers.buoyancyFloats.push_back(sub.volume);
+            diagBuffers.buoyancyFloats.push_back(sub.fraction);
+            diagBuffers.buoyancyFloats.push_back(sub.center.x);
+            diagBuffers.buoyancyFloats.push_back(sub.center.y);
+            diagBuffers.buoyancyFloats.push_back(sub.center.z);
+            diagBuffers.buoyancyFloats.push_back(Fb.x);
+            diagBuffers.buoyancyFloats.push_back(Fb.y);
+            diagBuffers.buoyancyFloats.push_back(Fb.z);
+            diagBuffers.buoyancyFloats.push_back(Tb.x);
+            diagBuffers.buoyancyFloats.push_back(Tb.y);
+            diagBuffers.buoyancyFloats.push_back(Tb.z);
+            diagBuffers.buoyancyFloats.push_back(dragForceApplied.x);
+            diagBuffers.buoyancyFloats.push_back(dragForceApplied.y);
+            diagBuffers.buoyancyFloats.push_back(dragForceApplied.z);
+        }
+    }
+
+    if (diagnosticsEnabled &&
+        (diagBuffers.buoyancyInts.data() != prevI ||
+         diagBuffers.buoyancyFloats.data() != prevF ||
+         diagBuffers.buoyancyInts.size() > prevISize ||
+         diagBuffers.buoyancyFloats.size() > prevFSize)) {
+        diagBuffers.bumpGeneration();
     }
 }
 
@@ -861,6 +894,34 @@ void World::_applyAerodynamics(float dt) {
     if (aeroBodies.empty() || dt <= 0.0f) return;
     if (!airGrid && air.density <= 0.0f) return;
 
+    const void* prevI = diagnosticsEnabled ? diagBuffers.aeroInts.data() : nullptr;
+    const void* prevF = diagnosticsEnabled ? diagBuffers.aeroFloats.data() : nullptr;
+    const size_t prevISize = diagnosticsEnabled ? diagBuffers.aeroInts.size() : 0;
+    const size_t prevFSize = diagnosticsEnabled ? diagBuffers.aeroFloats.size() : 0;
+
+    auto pushAeroDiag = [&](int32_t bodyId, int32_t kind, const Vec3& pos,
+                            const Vec3& lift, const Vec3& drag, const Vec3& relV,
+                            float alpha, float cl, float cd, float area) {
+        diagBuffers.aeroInts.push_back(bodyId);
+        diagBuffers.aeroInts.push_back(kind);
+        diagBuffers.aeroFloats.push_back(pos.x);
+        diagBuffers.aeroFloats.push_back(pos.y);
+        diagBuffers.aeroFloats.push_back(pos.z);
+        diagBuffers.aeroFloats.push_back(lift.x);
+        diagBuffers.aeroFloats.push_back(lift.y);
+        diagBuffers.aeroFloats.push_back(lift.z);
+        diagBuffers.aeroFloats.push_back(drag.x);
+        diagBuffers.aeroFloats.push_back(drag.y);
+        diagBuffers.aeroFloats.push_back(drag.z);
+        diagBuffers.aeroFloats.push_back(relV.x);
+        diagBuffers.aeroFloats.push_back(relV.y);
+        diagBuffers.aeroFloats.push_back(relV.z);
+        diagBuffers.aeroFloats.push_back(alpha);
+        diagBuffers.aeroFloats.push_back(cl);
+        diagBuffers.aeroFloats.push_back(cd);
+        diagBuffers.aeroFloats.push_back(area);
+    };
+
     for (const auto& kv : aeroBodies) {
         Body* b = kv.first;
         const BodyAerodynamics3D& cfg = kv.second;
@@ -888,7 +949,11 @@ void World::_applyAerodynamics(float dt) {
                     float dragMag = 0.5f * rho * speed * speed * cfg.cd * area;
                     float maxForce = 0.9f * mass * speed / dt;
                     dragMag = std::min(dragMag, maxForce);
-                    b->applyForce(-dir * dragMag);
+                    Vec3 fDrag = -dir * dragMag;
+                    b->applyForce(fDrag);
+                    if (diagnosticsEnabled) {
+                        pushAeroDiag(b->id, 0, bodyPos, Vec3{}, fDrag, vRel, 0.0f, 0.0f, cfg.cd, area);
+                    }
                 }
             }
         }
@@ -931,6 +996,9 @@ void World::_applyAerodynamics(float dt) {
                 }
                 b->applyForce(F);
                 b->applyTorque(r.cross(F));
+                if (diagnosticsEnabled) {
+                    pushAeroDiag(b->id, 1, worldPos, Vec3{}, F, vRel, 0.0f, 0.0f, cfg.cd, panel.area);
+                }
             }
         }
 
@@ -988,9 +1056,22 @@ void World::_applyAerodynamics(float dt) {
                 liftMag = std::clamp(qLift * cl, -maxLift, maxLift);
             }
 
-            Vec3 F = liftDir * liftMag + dragDir * dragMag;
+            Vec3 liftF = liftDir * liftMag;
+            Vec3 dragF = dragDir * dragMag;
+            Vec3 F = liftF + dragF;
             b->applyForce(F);
             b->applyTorque(r.cross(F));
+            if (diagnosticsEnabled) {
+                pushAeroDiag(b->id, 2, worldPos, liftF, dragF, vRel, alpha, cl, cd, wing.area);
+            }
         }
+    }
+
+    if (diagnosticsEnabled &&
+        (diagBuffers.aeroInts.data() != prevI ||
+         diagBuffers.aeroFloats.data() != prevF ||
+         diagBuffers.aeroInts.size() > prevISize ||
+         diagBuffers.aeroFloats.size() > prevFSize)) {
+        diagBuffers.bumpGeneration();
     }
 }

@@ -220,8 +220,57 @@
               <label><input type="checkbox" id="ex-water" checked /> Water</label>
               <label><input type="checkbox" id="ex-sleep-tint" checked /> Sleep tint</label>
               <label><input type="checkbox" id="ex-grid" checked /> Grid</label>
+              <span class="overlay-divider" aria-hidden="true">|</span>
+              <label title="Opt-in C++ contact points, normals, penetration & impulses"><input type="checkbox" id="ex-ov-contacts" /> Contacts</label>
+              <label title="Opt-in solver island coloring"><input type="checkbox" id="ex-ov-islands" /> Islands</label>
+              <label title="Opt-in broadphase BVH AABB bounds"><input type="checkbox" id="ex-ov-bvh" /> BVH</label>
+              <label title="Opt-in principal inertia axes"><input type="checkbox" id="ex-ov-inertia" /> Inertia</label>
+              <label title="Opt-in buoyancy COB & force vectors"><input type="checkbox" id="ex-ov-buoyancy" /> Buoyancy</label>
+              <label title="Opt-in aerodynamic lift, drag & wind vectors"><input type="checkbox" id="ex-ov-aero" /> Aero</label>
+            </div>
+
+            <!-- Regression, Rewind & Reproduction Bar -->
+            <div class="ex-repro-bar" role="region" aria-label="Regression investigation and rewind controls">
+              <label class="insp-check" title="Automatically pause simulation on the first failed scenario or monitor check">
+                <input type="checkbox" id="ex-pause-on-fail" checked />
+                Pause on fail
+              </label>
+              <div class="rewind-group" role="group" aria-label="Visual rewind">
+                <button type="button" class="pill-btn btn-xs" id="ex-step-back10" title="Rewind 10 steps" disabled>−10</button>
+                <button type="button" class="pill-btn btn-xs" id="ex-step-back1" title="Rewind 1 step" disabled>−1</button>
+                <input type="range" id="ex-rewind-slider" class="rewind-slider" min="0" max="0" value="0" aria-label="Visual rewind step" disabled />
+                <span class="badge" id="ex-rewind-status">History: 0</span>
+                <button type="button" class="pill-btn btn-xs pill-primary" id="ex-resume-replay" hidden>Replay from 0 to Step</button>
+                <button type="button" class="pill-btn btn-xs" id="ex-return-live" hidden>Return to Live</button>
+              </div>
+              <div class="repro-actions" role="group" aria-label="Reproduction export and import">
+                <button type="button" class="pill-btn btn-xs" id="ex-export-repro-json">Export Repro JSON</button>
+                <button type="button" class="pill-btn btn-xs" id="ex-copy-repro-url">Copy Repro URL</button>
+                <button type="button" class="pill-btn btn-xs" id="ex-import-repro-btn" aria-expanded="false" aria-controls="ex-import-repro-drawer">Import Repro</button>
+              </div>
+            </div>
+
+            <!-- Compact Inline Reproduction Import Drawer -->
+            <div id="ex-import-repro-drawer" class="ex-import-drawer" hidden>
+              <textarea
+                id="ex-import-repro-text"
+                rows="3"
+                placeholder="Paste a ReproReportV1 JSON object, compact ?repro=... URL, or raw token…"
+                aria-label="Paste reproduction JSON or URL"
+              ></textarea>
+              <div class="ex-import-drawer-row">
+                <label class="pill-btn btn-xs ex-file-label">
+                  Load .json file
+                  <input type="file" id="ex-import-repro-file" accept=".json,application/json" hidden />
+                </label>
+                <button type="button" class="pill-btn btn-xs pill-primary" id="ex-import-repro-apply">Import &amp; Verify</button>
+                <span id="ex-import-repro-error" class="ex-import-error" role="alert" hidden></span>
+              </div>
             </div>
           </div>
+
+          <!-- Failure & Reproduction Verdict Banner -->
+          <div id="ex-failure-banner" class="ex-failure-banner" role="alert" hidden></div>
 
           <!-- 3D Viewport Stage -->
           <div class="ex-stage" id="ex-stage">

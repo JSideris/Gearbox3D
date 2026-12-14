@@ -74,5 +74,47 @@ export function createExamplesTestHook(
     isReferenceValid() {
       return workbench.getRunner()?.isReferenceValid() ?? false;
     },
+    exportReproReport() {
+      return workbench.exportReproReport();
+    },
+    buildReproUrl() {
+      return workbench.buildReproUrl();
+    },
+    importReproReport(report: unknown) {
+      const res = workbench.importReproReport(report);
+      if (!res.verification) return res;
+      const { runner: _unused, ...serializable } = res.verification;
+      return { ok: res.ok, error: res.error, verification: serializable };
+    },
+    getReproVerification() {
+      const v = workbench.getReproVerification();
+      if (!v) return null;
+      const { runner: _unused, ...serializable } = v;
+      return serializable;
+    },
+    setPauseOnFailure(enabled: boolean) {
+      workbench.setPauseOnFailure(enabled);
+    },
+    getFirstFailure() {
+      return workbench.getFirstFailure();
+    },
+    rewindTo(step: number) {
+      return workbench.rewindTo(step);
+    },
+    getRewindState() {
+      return workbench.getRewindState();
+    },
+    resumeFromRewind() {
+      workbench.resumeFromRewind();
+    },
+    setDiagnosticsEnabled(enabled: boolean) {
+      workbench.setDiagnosticsEnabled(enabled);
+    },
+    getDiagnosticsSnapshot() {
+      return workbench.getDiagnosticsSnapshot();
+    },
+    enqueueAction(action: { step?: number; type: string; payload: Record<string, unknown> }) {
+      return workbench.enqueueAction(action);
+    },
   };
 }

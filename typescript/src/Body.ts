@@ -25,6 +25,15 @@ import {
   BODY_G_SCALE_OFFSET,
   BODY_DAMPING_OFFSET,
   BODY_ANGULAR_DAMPING_OFFSET,
+  BODY_INV_IX_OFFSET,
+  BODY_INV_IY_OFFSET,
+  BODY_INV_IZ_OFFSET,
+  BODY_W_INV_IXX_OFFSET,
+  BODY_W_INV_IYY_OFFSET,
+  BODY_W_INV_IZZ_OFFSET,
+  BODY_W_INV_IXY_OFFSET,
+  BODY_W_INV_IXZ_OFFSET,
+  BODY_W_INV_IYZ_OFFSET,
   BODY_FX_OFFSET,
   BODY_FY_OFFSET,
   BODY_FZ_OFFSET,
@@ -315,6 +324,32 @@ export class Body {
   }
   get invMass() {
     return this.floats.get(BODY_INV_MASS_OFFSET);
+  }
+
+  get localInverseInertia(): Vec3Like {
+    return {
+      x: this.floats.get(BODY_INV_IX_OFFSET),
+      y: this.floats.get(BODY_INV_IY_OFFSET),
+      z: this.floats.get(BODY_INV_IZ_OFFSET),
+    };
+  }
+
+  get worldInverseInertia(): {
+    xx: number;
+    yy: number;
+    zz: number;
+    xy: number;
+    xz: number;
+    yz: number;
+  } {
+    return {
+      xx: this.floats.get(BODY_W_INV_IXX_OFFSET),
+      yy: this.floats.get(BODY_W_INV_IYY_OFFSET),
+      zz: this.floats.get(BODY_W_INV_IZZ_OFFSET),
+      xy: this.floats.get(BODY_W_INV_IXY_OFFSET),
+      xz: this.floats.get(BODY_W_INV_IXZ_OFFSET),
+      yz: this.floats.get(BODY_W_INV_IYZ_OFFSET),
+    };
   }
 
   get gScale() {

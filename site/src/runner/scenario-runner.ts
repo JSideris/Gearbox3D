@@ -21,6 +21,12 @@ import {
 } from "../telemetry/telemetry-recorder.js";
 import { ActionDispatcher, type DragLineState } from "./action-dispatcher.js";
 import {
+  AnomalyMonitor,
+  mergeAnomalyMonitorConfig,
+  type AnomalyMonitorConfig,
+  type PartialAnomalyMonitorConfig,
+} from "./anomaly-monitor.js";
+import {
   BODY_METRIC_DEFS,
   inspectBody,
   sampleBodyMetric,
@@ -28,6 +34,13 @@ import {
   type BodyMetricQuantity,
   type PinnedBodyMetric,
 } from "./body-inspector.js";
+import {
+  RewindRingBuffer,
+  captureRewindFrame,
+  type DiagnosticSnapshot,
+  type RewindFrame,
+} from "./rewind-buffer.js";
+import type { QueryVisuals } from "../renderer/types.js";
 
 export interface BodyStateSnapshot {
   id: number | undefined;
@@ -76,6 +89,16 @@ export interface StepSnapshot {
   telemetrySample: TelemetrySample;
 }
 
+export interface FirstFailureRecord {
+  step: number;
+  simTimeSec: number;
+  failedChecks: InvariantResult[];
+  affectedBodyIds: number[];
+  measurements: Record<string, number>;
+  precedingSamples: TelemetrySample[];
+  precedingEvents: PhysicsEventRecord[];
+}
+
 export interface RunSummary {
   scenarioId: string;
   revision: number;
@@ -88,6 +111,7 @@ export interface RunSummary {
   finalMeasurements: Record<string, number>;
   invariants: InvariantResult[];
   failedInvariants: InvariantResult[];
+  firstFailure?: FirstFailureRecord | null;
   telemetrySummary: TelemetrySummary;
   history?: StepSnapshot[];
 }
@@ -97,6 +121,10 @@ export interface ScenarioRunnerOptions extends ScenarioOverrides {
   telemetryConfig?: TelemetryRecorderConfig;
   captureEvents?: boolean;
   maxEvents?: number;
+  pauseOnFirstFailure?: boolean;
+  enableDiagnostics?: boolean;
+  monitorOverrides?: PartialAnomalyMonitorConfig;
+  historyCapacity?: number;
 }
 
 interface InternalScheduledAction extends StepInputAction {
@@ -142,6 +170,12 @@ export class ScenarioRunner {
   private latestInvariants: InvariantResult[] = [];
   private recordedInvariants = new Map<string, InvariantResult>();
   private failedInvariants: InvariantResult[] = [];
+  private monitor: AnomalyMonitor;
+  private rewindBuffer: RewindRingBuffer;
+  private diagnosticsEnabled: boolean;
+  private pauseOnFirstFailure: boolean;
+  private firstFailure: FirstFailureRecord | null = null;
+  private pausedOnFailure = false;
   private disposed = false;
 
   constructor(
@@ -155,6 +189,12 @@ export class ScenarioRunner {
     this.config = resolveScenarioConfig(scenario.id, options);
     this.rng = createSeededRng(this.config.seed);
     this.telemetry = new TelemetryRecorder(options.telemetryConfig);
+    this.monitor = new AnomalyMonitor(
+      mergeAnomalyMonitorConfig(scenario.monitors, options.monitorOverrides),
+    );
+    this.rewindBuffer = new RewindRingBuffer(options.historyCapacity ?? 0);
+    this.diagnosticsEnabled = Boolean(options.enableDiagnostics);
+    this.pauseOnFirstFailure = Boolean(options.pauseOnFirstFailure);
     this.actions = (options.actions ?? []).map((a) => ({
       step: a.step,
       type: a.type,
@@ -181,6 +221,16 @@ export class ScenarioRunner {
     this.latestInvariants = [];
     this.recordedInvariants.clear();
     this.failedInvariants = [];
+    this.firstFailure = null;
+    this.pausedOnFailure = false;
+    this.monitor.setConfig(
+      mergeAnomalyMonitorConfig(
+        this.scenario.monitors,
+        this.options.monitorOverrides,
+      ),
+    );
+    this.monitor.reset();
+    this.rewindBuffer.clear();
     this.referenceInvalidatedByActions = false;
 
     for (const a of this.actions) {
@@ -189,6 +239,9 @@ export class ScenarioRunner {
 
     const world = this.engine.createWorld();
     world.setTimeStep(this.config.dt);
+    if (this.diagnosticsEnabled) {
+      world.setDiagnosticsEnabled(true);
+    }
     this.world = world;
 
     const ctx: ScenarioContext = {
@@ -241,13 +294,15 @@ export class ScenarioRunner {
     this.sceneRevision += 1;
 
     const measurements = this.sampleAllMeasurements(ctx, 0);
-    const invariants =
-      this.scenario.checkInvariants?.(ctx, 0, measurements) ?? [];
+    const invariants = this.evaluateAllChecks(ctx, 0, measurements);
     this.recordInvariants(invariants);
     this.latestMeasurements = measurements;
     this.latestInvariants = invariants;
 
     const telemetrySample = this.recordTelemetry(0, 0, measurements);
+    this.captureFirstFailureIfNeeded(0, measurements, invariants);
+    this.captureRewindFrameIfEnabled(0, measurements, invariants);
+
     return {
       step: 0,
       simTimeSec: 0,
@@ -456,9 +511,11 @@ export class ScenarioRunner {
         this.scenario.applyAction(this.ctx, action);
         if (action.origin === "user") {
           this.referenceInvalidatedByActions = true;
+          this.monitor.notifyExternalMutation();
         }
       } else if (res.mutated && action.origin === "user") {
         this.referenceInvalidatedByActions = true;
+        this.monitor.notifyExternalMutation();
       }
 
       if (res.structural) {
@@ -521,8 +578,7 @@ export class ScenarioRunner {
     this.currentStep += 1;
     const step = this.currentStep;
     const measurements = this.sampleAllMeasurements(ctx, step);
-    const invariants =
-      this.scenario.checkInvariants?.(ctx, step, measurements) ?? [];
+    const invariants = this.evaluateAllChecks(ctx, step, measurements);
 
     this.recordInvariants(invariants);
     this.latestMeasurements = measurements;
@@ -533,6 +589,15 @@ export class ScenarioRunner {
       physicsStepMs,
       measurements,
     );
+    const failedNow = this.captureFirstFailureIfNeeded(
+      step,
+      measurements,
+      invariants,
+    );
+    if (failedNow && this.pauseOnFirstFailure) {
+      this.pausedOnFailure = true;
+    }
+    this.captureRewindFrameIfEnabled(step, measurements, invariants);
 
     return {
       step,
@@ -555,7 +620,10 @@ export class ScenarioRunner {
     for (let i = 0; i < count; i++) {
       const snap = this.stepOnce();
       if (history) history.push(snap);
-      if (opts.stopOnFailure && snap.invariants.some((inv) => !inv.passed)) {
+      if (
+        (opts.stopOnFailure || this.pauseOnFirstFailure) &&
+        snap.invariants.some((inv) => !inv.passed)
+      ) {
         break;
       }
     }
@@ -600,6 +668,108 @@ export class ScenarioRunner {
     }
     this.flushCurrentStepActions();
     return this.getSummary();
+  }
+
+  /**
+   * Deterministically replays from step 0 to `targetStep`, keeping only user
+   * actions occurring before `targetStep` (or step 0 if `targetStep === 0`).
+   */
+  replayToStep(targetStep: number, actions?: StepInputAction[]): RunSummary {
+    const safeTarget = Math.max(0, Math.trunc(targetStep));
+    const sourceActions = actions ?? this.getUserActions();
+    const filtered = sourceActions.filter((a) =>
+      safeTarget === 0 ? a.step === 0 : a.step < safeTarget,
+    );
+    const prevPause = this.pauseOnFirstFailure;
+    this.pauseOnFirstFailure = false;
+    try {
+      return this.replayActions(filtered, safeTarget);
+    } finally {
+      this.pauseOnFirstFailure = prevPause;
+    }
+  }
+
+  // --- Opt-In Diagnostics, Pause-on-Failure & Visual Rewind ---
+  setDiagnosticsEnabled(enabled: boolean): void {
+    this.diagnosticsEnabled = enabled;
+    this.world?.setDiagnosticsEnabled(enabled);
+  }
+
+  getDiagnosticsEnabled(): boolean {
+    return this.world
+      ? this.world.getDiagnosticsEnabled()
+      : this.diagnosticsEnabled;
+  }
+
+  getDiagnosticsSnapshot(): DiagnosticSnapshot | null {
+    if (!this.world || !this.world.getDiagnosticsEnabled()) return null;
+    return {
+      contacts: this.world.getDiagnosticContacts(),
+      islands: this.world.getDiagnosticIslands(),
+      bvhNodes: this.world.getDiagnosticBvhNodes(),
+      inertiaAxes: this.world.getDiagnosticInertiaAxes(),
+      aerodynamics: this.world.getDiagnosticAerodynamics(),
+      buoyancy: this.world.getDiagnosticBuoyancy(),
+    };
+  }
+
+  setPauseOnFirstFailure(enabled: boolean): void {
+    this.pauseOnFirstFailure = enabled;
+    if (!enabled) {
+      this.pausedOnFailure = false;
+    }
+  }
+
+  getPauseOnFirstFailure(): boolean {
+    return this.pauseOnFirstFailure;
+  }
+
+  getFirstFailure(): FirstFailureRecord | null {
+    if (!this.firstFailure) return null;
+    return {
+      step: this.firstFailure.step,
+      simTimeSec: this.firstFailure.simTimeSec,
+      failedChecks: this.firstFailure.failedChecks.map((c) => ({ ...c })),
+      affectedBodyIds: this.firstFailure.affectedBodyIds.slice(),
+      measurements: { ...this.firstFailure.measurements },
+      precedingSamples: this.firstFailure.precedingSamples.slice(),
+      precedingEvents: this.firstFailure.precedingEvents.slice(),
+    };
+  }
+
+  isPausedOnFailure(): boolean {
+    return this.pausedOnFailure;
+  }
+
+  clearPausedOnFailure(): void {
+    this.pausedOnFailure = false;
+  }
+
+  getMonitorConfig(): AnomalyMonitorConfig {
+    return this.monitor.getConfig();
+  }
+
+  getUserActions(): StepInputAction[] {
+    return this.actions
+      .filter((a) => a.origin === "user")
+      .map((a) => ({
+        step: a.step,
+        type: a.type,
+        payload: { ...a.payload },
+      }));
+  }
+
+  getRewindRange(): { minStep: number; maxStep: number; count: number } {
+    return this.rewindBuffer.getRange();
+  }
+
+  getRewindFrame(step: number): RewindFrame | undefined {
+    return this.rewindBuffer.getByStep(step);
+  }
+
+  getQueryVisuals(): QueryVisuals | null {
+    const metaVal = this.meta.get("queryVisuals");
+    return (metaVal as QueryVisuals | undefined) ?? null;
   }
 
   reset(overrides?: ScenarioOverrides): StepSnapshot {
@@ -805,9 +975,84 @@ export class ScenarioRunner {
       finalMeasurements: { ...this.latestMeasurements },
       invariants,
       failedInvariants: failed,
+      firstFailure: this.getFirstFailure(),
       telemetrySummary: this.telemetry.getSummary(),
       ...(history ? { history } : {}),
     };
+  }
+
+  private evaluateAllChecks(
+    ctx: ScenarioContext,
+    step: number,
+    measurements: Record<string, number>,
+  ): InvariantResult[] {
+    const scenarioChecks = (
+      this.scenario.checkInvariants?.(ctx, step, measurements) ?? []
+    ).map((inv) => ({
+      ...inv,
+      source: inv.source ?? ("scenario" as const),
+    }));
+    const monitorChecks = this.monitor.evaluate(ctx, step, {
+      gravity: this.environmentState.gravity,
+    });
+    if (monitorChecks.length === 0) return scenarioChecks;
+    return [...scenarioChecks, ...monitorChecks];
+  }
+
+  private captureFirstFailureIfNeeded(
+    step: number,
+    measurements: Record<string, number>,
+    invariants: InvariantResult[],
+  ): boolean {
+    const failedNow = invariants.filter((inv) => !inv.passed);
+    if (failedNow.length === 0) return false;
+    if (this.firstFailure === null) {
+      const affected = new Set<number>();
+      for (const inv of failedNow) {
+        if (inv.bodyId !== undefined) affected.add(inv.bodyId);
+        if (inv.affectedBodyIds) {
+          for (const id of inv.affectedBodyIds) affected.add(id);
+        }
+      }
+      const allSamples = this.telemetry.getSamples();
+      const precedingSamples = allSamples.slice(
+        Math.max(0, allSamples.length - 60),
+      );
+      const precedingEvents = this.events.slice(
+        Math.max(0, this.events.length - 100),
+      );
+      this.firstFailure = {
+        step,
+        simTimeSec: step * this.config.dt,
+        failedChecks: failedNow.map((c) => ({ ...c })),
+        affectedBodyIds: Array.from(affected),
+        measurements: { ...measurements },
+        precedingSamples,
+        precedingEvents,
+      };
+    }
+    return true;
+  }
+
+  private captureRewindFrameIfEnabled(
+    step: number,
+    measurements: Record<string, number>,
+    invariants: InvariantResult[],
+  ): void {
+    if (!this.world || this.rewindBuffer.getCapacity() <= 0) return;
+    const diag = this.world.getDiagnosticsEnabled()
+      ? this.getDiagnosticsSnapshot()
+      : null;
+    this.rewindBuffer.push(
+      captureRewindFrame(
+        this.world,
+        step,
+        step * this.config.dt,
+        measurements,
+        invariants,
+        diag,
+      ),
+    );
   }
 
   private recordInvariants(invariants: InvariantResult[]): void {

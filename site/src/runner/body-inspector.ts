@@ -12,8 +12,13 @@ import {
   SHAPES,
   WANTS_EVENTS,
 } from "../../../typescript/src/constants.js";
+import type {
+  DiagnosticAeroVector,
+  DiagnosticBuoyancyEntry,
+} from "../../../typescript/src/types.js";
 import type { World } from "../../../typescript/src/world.js";
 import { quatToEulerDeg } from "../scenarios/metrics.js";
+import type { DiagnosticSnapshot } from "./rewind-buffer.js";
 
 export type BodyMetricQuantity =
   | "x"
@@ -115,6 +120,14 @@ export interface JointInspectionSnapshot {
   ratio?: number;
 }
 
+export interface BodyContactDiagnosticSummary {
+  partnerBodyId: number;
+  pointCount: number;
+  maxDepth: number;
+  totalNormalImpulse: number;
+  maxNormalImpulse: number;
+}
+
 export interface BodyInspectionSnapshot {
   id: number | undefined;
   stableId: number;
@@ -163,6 +176,10 @@ export interface BodyInspectionSnapshot {
     fraction: number;
     center: [number, number, number];
   } | null;
+  islandId?: number | null;
+  contactManifolds?: BodyContactDiagnosticSummary[];
+  buoyancyForces?: DiagnosticBuoyancyEntry | null;
+  aeroVectors?: DiagnosticAeroVector[];
 }
 
 const SHAPE_NAMES: Record<number, string> = {
@@ -239,6 +256,7 @@ export function inspectBody(
   world: World,
   stableId: number,
   activeContacts?: ReadonlyMap<number, number[]>,
+  diagnosticsSnapshot?: DiagnosticSnapshot | null,
 ): BodyInspectionSnapshot | null {
   const body = resolveBodyByStableId(world, stableId);
   if (!body) return null;
@@ -371,7 +389,7 @@ export function inspectBody(
   const keyId = body.id ?? body.internalId;
   const partnerBodyIds = activeContacts?.get(keyId)?.slice() ?? [];
 
-  return {
+  const snapshot: BodyInspectionSnapshot = {
     id: body.id,
     stableId: keyId,
     internalId: body.internalId,
@@ -416,6 +434,53 @@ export function inspectBody(
     joints,
     submersion,
   };
+
+  if (world.getDiagnosticsEnabled()) {
+    const islands = diagnosticsSnapshot?.islands ?? world.getDiagnosticIslands();
+    const islEntry = islands.find((e) => e.bodyId === keyId);
+    snapshot.islandId =
+      islEntry && islEntry.islandIndex >= 0 ? islEntry.islandIndex : null;
+
+    const contacts =
+      diagnosticsSnapshot?.contacts ?? world.getDiagnosticContacts();
+    const byPartner = new Map<number, BodyContactDiagnosticSummary>();
+    for (let i = 0; i < contacts.length; i++) {
+      const c = contacts[i];
+      if (c.bodyIdA !== keyId && c.bodyIdB !== keyId) continue;
+      const partner = c.bodyIdA === keyId ? c.bodyIdB : c.bodyIdA;
+      let agg = byPartner.get(partner);
+      if (!agg) {
+        agg = {
+          partnerBodyId: partner,
+          pointCount: 0,
+          maxDepth: 0,
+          totalNormalImpulse: 0,
+          maxNormalImpulse: 0,
+        };
+        byPartner.set(partner, agg);
+      }
+      agg.pointCount += 1;
+      if (c.depth > agg.maxDepth) agg.maxDepth = c.depth;
+      agg.totalNormalImpulse += c.normalImpulse;
+      if (c.normalImpulse > agg.maxNormalImpulse) {
+        agg.maxNormalImpulse = c.normalImpulse;
+      }
+    }
+    snapshot.contactManifolds = Array.from(byPartner.values()).sort(
+      (a, b) => a.partnerBodyId - b.partnerBodyId,
+    );
+
+    const buoyancy =
+      diagnosticsSnapshot?.buoyancy ?? world.getDiagnosticBuoyancy();
+    snapshot.buoyancyForces =
+      buoyancy.find((bEntry) => bEntry.bodyId === keyId) ?? null;
+
+    const aero =
+      diagnosticsSnapshot?.aerodynamics ?? world.getDiagnosticAerodynamics();
+    snapshot.aeroVectors = aero.filter((aEntry) => aEntry.bodyId === keyId);
+  }
+
+  return snapshot;
 }
 
 /**

@@ -37,6 +37,12 @@ export function bindExamplesControls(
     waterCheck,
     sleepTintCheck,
     gridCheck,
+    ovContactsCheck,
+    ovIslandsCheck,
+    ovBvhCheck,
+    ovInertiaCheck,
+    ovBuoyancyCheck,
+    ovAeroCheck,
   } = dom;
 
   for (const btn of modeButtons) {
@@ -133,6 +139,24 @@ export function bindExamplesControls(
   });
   gridCheck?.addEventListener("change", () => {
     workbench.setOverlays({ grid: gridCheck.checked });
+  });
+  ovContactsCheck?.addEventListener("change", () => {
+    workbench.setDiagnosticOverlay("contacts", ovContactsCheck.checked);
+  });
+  ovIslandsCheck?.addEventListener("change", () => {
+    workbench.setDiagnosticOverlay("islands", ovIslandsCheck.checked);
+  });
+  ovBvhCheck?.addEventListener("change", () => {
+    workbench.setDiagnosticOverlay("bvhBounds", ovBvhCheck.checked);
+  });
+  ovInertiaCheck?.addEventListener("change", () => {
+    workbench.setDiagnosticOverlay("inertiaAxes", ovInertiaCheck.checked);
+  });
+  ovBuoyancyCheck?.addEventListener("change", () => {
+    workbench.setDiagnosticOverlay("submergedVolumes", ovBuoyancyCheck.checked);
+  });
+  ovAeroCheck?.addEventListener("change", () => {
+    workbench.setDiagnosticOverlay("aerodynamics", ovAeroCheck.checked);
   });
 
   const onKeyDown = (ev: KeyboardEvent): void => {

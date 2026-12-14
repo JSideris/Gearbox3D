@@ -161,6 +161,17 @@ export const spinningObliqueBounceScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/spinning-oblique-bounce.ts"],
+  failureSignature:
+    "Without KRB, position-correction displacement injects artificial rebound energy on oblique corner impacts, pushing E_peak / E_0 above 1.03.",
+  monitors: {
+    energy: {
+      enabled: true,
+      maxGainRatio: 1.035,
+      maxGainAbsJ: 0.25,
+      baselineStep: 0,
+      disableOnUserMutation: true,
+    },
+  },
   docLinks: [
     { label: "KRB & Solver Architecture", href: "docs/" },
     {

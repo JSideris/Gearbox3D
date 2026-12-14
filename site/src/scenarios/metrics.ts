@@ -156,7 +156,7 @@ export function computeEnergyBreakdown(
     if (b.type !== BODY_TYPES.DYNAMIC_OBJECT || b.mass <= 0) return;
     const m = b.mass;
     keLinJ += 0.5 * m * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz);
-    peJ += m * gravityMag * b.y;
+    peJ += m * gravityMag * b.gScale * b.y;
     const wLocal = b.worldDirectionToLocal({ x: b.wx, y: b.wy, z: b.wz });
     const invIx = floats.get(b.index, BODY_INV_IX_OFFSET);
     const invIy = floats.get(b.index, BODY_INV_IY_OFFSET);

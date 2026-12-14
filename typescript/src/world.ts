@@ -26,6 +26,12 @@ import {
 } from "./joints.js";
 import type {
   BodyOptions,
+  DiagnosticAeroVector,
+  DiagnosticBuoyancyEntry,
+  DiagnosticBvhNode,
+  DiagnosticContactPoint,
+  DiagnosticInertiaAxes,
+  DiagnosticIslandEntry,
   FixtureOptions,
   JointOptions,
   QueryOptions,
@@ -85,6 +91,22 @@ export class World {
   private _batchOffsets: Int32Array = new Int32Array(0);
   private _batchInput: Float32Array = new Float32Array(0);
   private _batchExclude: Int32Array = new Int32Array(0);
+
+  // Zero-copy opt-in diagnostic views
+  private _diagHeader: Int32Array | null = null;
+  private _diagGeneration = -1;
+  private _diagContactInts: Int32Array = new Int32Array(0);
+  private _diagContactFloats: Float32Array = new Float32Array(0);
+  private _diagIslandInts: Int32Array = new Int32Array(0);
+  private _diagBvhInts: Int32Array = new Int32Array(0);
+  private _diagBvhFloats: Float32Array = new Float32Array(0);
+  private _diagInertiaInts: Int32Array = new Int32Array(0);
+  private _diagInertiaFloats: Float32Array = new Float32Array(0);
+  private _diagAeroInts: Int32Array = new Int32Array(0);
+  private _diagAeroFloats: Float32Array = new Float32Array(0);
+  private _diagBuoyancyInts: Int32Array = new Int32Array(0);
+  private _diagBuoyancyFloats: Float32Array = new Float32Array(0);
+
   private _shapeDescriptors = new Map<number, PooledShapeDescriptor>();
 
   waterPlane: FlatWater | null = null;
@@ -185,6 +207,8 @@ export class World {
     this._fixtureInts = new BufferView(this._liveFixtureIntData, MAX_FIXTURES);
 
     this._heapBytes = this._wasmMemoryGetter?.() ?? 0;
+    this._diagHeader = null;
+    this._diagGeneration = -1;
   }
 
   clear() {
@@ -879,8 +903,9 @@ export class World {
     return flags;
   }
 
-  private syncQueryViews() {
+  private syncQueryViews(forceRefresh = false) {
     if (
+      forceRefresh ||
       !this._qHeader ||
       this._qHeader.byteLength === 0 ||
       this._qHeader.length === 0
@@ -889,7 +914,7 @@ export class World {
       this._qGeneration = -1;
     }
     const gen = this._qHeader[0];
-    if (gen !== this._qGeneration) {
+    if (forceRefresh || gen !== this._qGeneration) {
       this._qHits = this.world.getQueryHitsView();
       this._rayHits = this.world.getRayHitsView();
       this._batchOffsets = this.world.getBatchOffsetsView();
@@ -919,6 +944,7 @@ export class World {
       World.queryFlags(opts, true),
     );
     this.syncQueryViews();
+    if (this._qHits.length < n * 2) this.syncQueryViews(true);
     const out: Body[] = [];
     for (let i = 0; i < n; i++) {
       const body = this.bodiesByInternalId[this._qHits[i * 2 + 1]];
@@ -943,6 +969,7 @@ export class World {
       World.queryFlags(opts, true),
     );
     this.syncQueryViews();
+    if (this._qHits.length < n * 2) this.syncQueryViews(true);
     const out: Body[] = [];
     for (let i = 0; i < n; i++) {
       const body = this.bodiesByInternalId[this._qHits[i * 2 + 1]];
@@ -965,6 +992,13 @@ export class World {
     if (count === 0) return [];
     this.world.reserveQueryBatch(count);
     this.syncQueryViews();
+    if (
+      this._batchInput.length < count * 4 ||
+      this._batchExclude.length < count ||
+      this._batchOffsets.length < count + 1
+    ) {
+      this.syncQueryViews(true);
+    }
     for (let i = 0; i < count; i++) {
       const q = queries[i];
       this._batchInput[i * 4 + 0] = q.x;
@@ -973,12 +1007,18 @@ export class World {
       this._batchInput[i * 4 + 3] = q.radius;
       this._batchExclude[i] = q.exclude?.internalId ?? -1;
     }
-    this.world.queryRadiusBatch(
+    const totalHits = this.world.queryRadiusBatch(
       count,
       (opts?.mask ?? 0xffffffff) >>> 0,
       World.queryFlags(opts, true),
     );
     this.syncQueryViews();
+    if (
+      this._batchOffsets.length < count + 1 ||
+      this._qHits.length < totalHits * 2
+    ) {
+      this.syncQueryViews(true);
+    }
     const out: Body[][] = new Array(count);
     for (let i = 0; i < count; i++) {
       const start = this._batchOffsets[i];
@@ -1015,6 +1055,9 @@ export class World {
     );
     this.syncQueryViews();
     if (n <= 0) return null;
+    if (this._qHits.length < 2 || this._rayHits.length < 7) {
+      this.syncQueryViews(true);
+    }
     const fixture = this.fixturesByInternalId[this._qHits[0]];
     const body = this.bodiesByInternalId[this._qHits[1]];
     if (!body || !fixture) return null;
@@ -1030,6 +1073,299 @@ export class World {
       ny: r[5],
       nz: r[6],
     };
+  }
+
+  // --- Opt-In Read-Only Engine Diagnostics ---
+  setDiagnosticsEnabled(enabled: boolean): void {
+    this.world.setDiagnosticsEnabled?.(enabled);
+  }
+
+  getDiagnosticsEnabled(): boolean {
+    return this.world.getDiagnosticsEnabled?.() ?? false;
+  }
+
+  private resolveBodyExternalId(internalId: number): number {
+    const body = this.bodiesByInternalId[internalId];
+    return body ? (body.id ?? body.internalId) : internalId;
+  }
+
+  private resolveFixtureExternalId(internalId: number): number {
+    const fixture = this.fixturesByInternalId[internalId];
+    return fixture ? (fixture.id ?? fixture.internalId) : internalId;
+  }
+
+  private syncDiagViews(forceRefresh = false): boolean {
+    if (!this.world.getDiagHeader) return false;
+    if (
+      forceRefresh ||
+      !this._diagHeader ||
+      this._diagHeader.byteLength === 0 ||
+      this._diagHeader.length === 0
+    ) {
+      this._diagHeader = this.world.getDiagHeader();
+      this._diagGeneration = -1;
+    }
+    const gen = this._diagHeader[0];
+    if (forceRefresh || gen !== this._diagGeneration) {
+      this._diagContactInts =
+        this.world.getDiagContactIntsView?.() ?? new Int32Array(0);
+      this._diagContactFloats =
+        this.world.getDiagContactFloatsView?.() ?? new Float32Array(0);
+      this._diagIslandInts =
+        this.world.getDiagIslandIntsView?.() ?? new Int32Array(0);
+      this._diagBvhInts =
+        this.world.getDiagBvhIntsView?.() ?? new Int32Array(0);
+      this._diagBvhFloats =
+        this.world.getDiagBvhFloatsView?.() ?? new Float32Array(0);
+      this._diagInertiaInts =
+        this.world.getDiagInertiaIntsView?.() ?? new Int32Array(0);
+      this._diagInertiaFloats =
+        this.world.getDiagInertiaFloatsView?.() ?? new Float32Array(0);
+      this._diagAeroInts =
+        this.world.getDiagAeroIntsView?.() ?? new Int32Array(0);
+      this._diagAeroFloats =
+        this.world.getDiagAeroFloatsView?.() ?? new Float32Array(0);
+      this._diagBuoyancyInts =
+        this.world.getDiagBuoyancyIntsView?.() ?? new Int32Array(0);
+      this._diagBuoyancyFloats =
+        this.world.getDiagBuoyancyFloatsView?.() ?? new Float32Array(0);
+      this._diagGeneration = gen;
+    }
+    return true;
+  }
+
+  getDiagnosticContacts(): DiagnosticContactPoint[] {
+    if (!this.getDiagnosticsEnabled() || !this.world.collectContactDiagnostics) {
+      return [];
+    }
+    const count = this.world.collectContactDiagnostics();
+    if (count <= 0) return [];
+    if (!this.syncDiagViews()) return [];
+    if (
+      this._diagContactInts.length < count * 5 ||
+      this._diagContactFloats.length < count * 16
+    ) {
+      this.syncDiagViews(true);
+    }
+    const ints = this._diagContactInts;
+    const floats = this._diagContactFloats;
+    const out: DiagnosticContactPoint[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const ib = i * 5;
+      const fb = i * 16;
+      out[i] = {
+        bodyIdA: this.resolveBodyExternalId(ints[ib + 0]),
+        bodyIdB: this.resolveBodyExternalId(ints[ib + 1]),
+        fixtureIdA: this.resolveFixtureExternalId(ints[ib + 2]),
+        fixtureIdB: this.resolveFixtureExternalId(ints[ib + 3]),
+        contactKey: ints[ib + 4],
+        point: { x: floats[fb + 0], y: floats[fb + 1], z: floats[fb + 2] },
+        normal: { x: floats[fb + 3], y: floats[fb + 4], z: floats[fb + 5] },
+        depth: floats[fb + 6],
+        normalImpulse: floats[fb + 7],
+        tangentImpulse1: floats[fb + 8],
+        tangentImpulse2: floats[fb + 9],
+        tangent1: {
+          x: floats[fb + 10],
+          y: floats[fb + 11],
+          z: floats[fb + 12],
+        },
+        tangent2: {
+          x: floats[fb + 13],
+          y: floats[fb + 14],
+          z: floats[fb + 15],
+        },
+      };
+    }
+    return out;
+  }
+
+  getDiagnosticIslands(): DiagnosticIslandEntry[] {
+    if (!this.getDiagnosticsEnabled() || !this.world.collectIslandDiagnostics) {
+      return [];
+    }
+    const count = this.world.collectIslandDiagnostics();
+    if (count <= 0) return [];
+    if (!this.syncDiagViews()) return [];
+    if (this._diagIslandInts.length < count * 4) {
+      this.syncDiagViews(true);
+    }
+    const ints = this._diagIslandInts;
+    const out: DiagnosticIslandEntry[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const ib = i * 4;
+      const internalId = ints[ib + 0];
+      out[i] = {
+        bodyId: this.resolveBodyExternalId(internalId),
+        internalId,
+        islandIndex: ints[ib + 1],
+        isSleeping: ints[ib + 2] !== 0,
+        islandBodyCount: ints[ib + 3],
+      };
+    }
+    return out;
+  }
+
+  getDiagnosticBvhNodes(): DiagnosticBvhNode[] {
+    if (!this.getDiagnosticsEnabled() || !this.world.collectBvhDiagnostics) {
+      return [];
+    }
+    const count = this.world.collectBvhDiagnostics();
+    if (count <= 0) return [];
+    if (!this.syncDiagViews()) return [];
+    if (
+      this._diagBvhInts.length < count * 6 ||
+      this._diagBvhFloats.length < count * 6
+    ) {
+      this.syncDiagViews(true);
+    }
+    const ints = this._diagBvhInts;
+    const floats = this._diagBvhFloats;
+    const out: DiagnosticBvhNode[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const ib = i * 6;
+      const fb = i * 6;
+      const isLeaf = ints[ib + 3] !== 0;
+      const rawBodyId = ints[ib + 4];
+      const rawFixId = ints[ib + 5];
+      out[i] = {
+        nodeIndex: ints[ib + 0],
+        depth: ints[ib + 1],
+        height: ints[ib + 2],
+        isLeaf,
+        bodyId: rawBodyId >= 0 ? this.resolveBodyExternalId(rawBodyId) : null,
+        fixtureId:
+          rawFixId >= 0 ? this.resolveFixtureExternalId(rawFixId) : null,
+        min: { x: floats[fb + 0], y: floats[fb + 1], z: floats[fb + 2] },
+        max: { x: floats[fb + 3], y: floats[fb + 4], z: floats[fb + 5] },
+      };
+    }
+    return out;
+  }
+
+  getDiagnosticInertiaAxes(): DiagnosticInertiaAxes[] {
+    if (!this.getDiagnosticsEnabled() || !this.world.collectInertiaDiagnostics) {
+      return [];
+    }
+    const count = this.world.collectInertiaDiagnostics();
+    if (count <= 0) return [];
+    if (!this.syncDiagViews()) return [];
+    if (
+      this._diagInertiaInts.length < count ||
+      this._diagInertiaFloats.length < count * 16
+    ) {
+      this.syncDiagViews(true);
+    }
+    const ints = this._diagInertiaInts;
+    const floats = this._diagInertiaFloats;
+    const out: DiagnosticInertiaAxes[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const internalId = ints[i];
+      const fb = i * 16;
+      out[i] = {
+        bodyId: this.resolveBodyExternalId(internalId),
+        internalId,
+        center: { x: floats[fb + 0], y: floats[fb + 1], z: floats[fb + 2] },
+        mass: floats[fb + 3],
+        axisX: { x: floats[fb + 4], y: floats[fb + 5], z: floats[fb + 6] },
+        axisY: { x: floats[fb + 8], y: floats[fb + 9], z: floats[fb + 10] },
+        axisZ: { x: floats[fb + 12], y: floats[fb + 13], z: floats[fb + 14] },
+        moments: [floats[fb + 7], floats[fb + 11], floats[fb + 15]],
+      };
+    }
+    return out;
+  }
+
+  getDiagnosticAerodynamics(): DiagnosticAeroVector[] {
+    if (!this.getDiagnosticsEnabled() || !this.world.getAeroDiagnosticCount) {
+      return [];
+    }
+    const count = this.world.getAeroDiagnosticCount();
+    if (count <= 0) return [];
+    if (!this.syncDiagViews()) return [];
+    if (
+      this._diagAeroInts.length < count * 2 ||
+      this._diagAeroFloats.length < count * 16
+    ) {
+      this.syncDiagViews(true);
+    }
+    const ints = this._diagAeroInts;
+    const floats = this._diagAeroFloats;
+    const out: DiagnosticAeroVector[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const ib = i * 2;
+      const fb = i * 16;
+      const kindCode = ints[ib + 1];
+      const kind: DiagnosticAeroVector["kind"] =
+        kindCode === 2
+          ? "liftingSurface"
+          : kindCode === 1
+            ? "dragPanel"
+            : "autoDrag";
+      out[i] = {
+        bodyId: this.resolveBodyExternalId(ints[ib + 0]),
+        kind,
+        worldPos: { x: floats[fb + 0], y: floats[fb + 1], z: floats[fb + 2] },
+        liftForce: { x: floats[fb + 3], y: floats[fb + 4], z: floats[fb + 5] },
+        dragForce: { x: floats[fb + 6], y: floats[fb + 7], z: floats[fb + 8] },
+        relVelocity: {
+          x: floats[fb + 9],
+          y: floats[fb + 10],
+          z: floats[fb + 11],
+        },
+        alpha: floats[fb + 12],
+        cl: floats[fb + 13],
+        cd: floats[fb + 14],
+        area: floats[fb + 15],
+      };
+    }
+    return out;
+  }
+
+  getDiagnosticBuoyancy(): DiagnosticBuoyancyEntry[] {
+    if (
+      !this.getDiagnosticsEnabled() ||
+      !this.world.getBuoyancyDiagnosticCount
+    ) {
+      return [];
+    }
+    const count = this.world.getBuoyancyDiagnosticCount();
+    if (count <= 0) return [];
+    if (!this.syncDiagViews()) return [];
+    if (
+      this._diagBuoyancyInts.length < count ||
+      this._diagBuoyancyFloats.length < count * 14
+    ) {
+      this.syncDiagViews(true);
+    }
+    const ints = this._diagBuoyancyInts;
+    const floats = this._diagBuoyancyFloats;
+    const out: DiagnosticBuoyancyEntry[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const fb = i * 14;
+      out[i] = {
+        bodyId: this.resolveBodyExternalId(ints[i]),
+        volume: floats[fb + 0],
+        fraction: floats[fb + 1],
+        cob: { x: floats[fb + 2], y: floats[fb + 3], z: floats[fb + 4] },
+        buoyantForce: {
+          x: floats[fb + 5],
+          y: floats[fb + 6],
+          z: floats[fb + 7],
+        },
+        rightingTorque: {
+          x: floats[fb + 8],
+          y: floats[fb + 9],
+          z: floats[fb + 10],
+        },
+        dragForce: {
+          x: floats[fb + 11],
+          y: floats[fb + 12],
+          z: floats[fb + 13],
+        },
+      };
+    }
+    return out;
   }
 
   // --- Memory Accounting ---

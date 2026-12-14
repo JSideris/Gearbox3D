@@ -56,6 +56,10 @@ export abstract class BaseJoint {
 }
 
 export class HingeJoint extends BaseJoint {
+  limitEnabled = false;
+  lowerLimit = 0;
+  upperLimit = 0;
+
   constructor(
     internalId: number,
     world: World,
@@ -71,6 +75,9 @@ export class HingeJoint extends BaseJoint {
   }
 
   setLimits(lowerAngle: number, upperAngle: number, enabled = true) {
+    this.lowerLimit = lowerAngle;
+    this.upperLimit = upperAngle;
+    this.limitEnabled = enabled;
     this.cppJoint?.setLimits(lowerAngle, upperAngle, enabled);
   }
 
@@ -160,6 +167,10 @@ export class SpringJoint extends BaseJoint {
 }
 
 export class SliderJoint extends BaseJoint {
+  limitEnabled = false;
+  lowerLimit = 0;
+  upperLimit = 0;
+
   constructor(
     internalId: number,
     world: World,
@@ -178,6 +189,9 @@ export class SliderJoint extends BaseJoint {
     upperTranslation: number,
     enabled = true,
   ) {
+    this.lowerLimit = lowerTranslation;
+    this.upperLimit = upperTranslation;
+    this.limitEnabled = enabled;
     this.cppJoint?.setLimits(lowerTranslation, upperTranslation, enabled);
   }
 

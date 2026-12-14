@@ -205,6 +205,10 @@ int World::removeObject(int id) {
     if (id >= 0 && id < static_cast<int>(_idToBody.size())) {
         _idToBody[id] = nullptr;
     }
+    // Invalidate transient step caches referencing freed Body*/Fixture* pointers
+    contactConstraints.clear();
+    lastIslandCount = 0;
+    diagBuffers.clearStepData();
     delete body;
     return bIdx;
 }
@@ -228,6 +232,8 @@ void World::clear() {
     broadPhasePairs.clear();
     contactConstraints.clear();
     islandScratch.clear();
+    lastIslandCount = 0;
+    diagBuffers.clearStepData();
 
     bvh.clear();
     for (Fixture* f : fixturesList) delete f;

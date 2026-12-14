@@ -664,13 +664,81 @@ async function run() {
 	assert.ok(Math.abs(qNorm - 1.0) < 1e-4, `Expected unit interpolated quaternion, got norm=${qNorm}`);
 
 	debug.dispose();
+
+	// 14. Opt-in read-only engine diagnostics & bit-exact parity (disabled vs enabled)
+	{
+		const runStack = (enableDiag) => {
+			const w = gearbox.createWorld();
+			w.setTimeStep(1 / 60);
+			w.setGravity(0, -9.81, 0);
+			if (enableDiag) w.setDiagnosticsEnabled(true);
+			assert.equal(w.getDiagnosticsEnabled(), enableDiag);
+
+			w.createBody({
+				id: 1,
+				type: gearbox.bodyTypes.FIXED_OBJECT,
+				shape: gearbox.shapes.PLANE,
+				nx: 0,
+				ny: 1,
+				nz: 0,
+				sFriction: 0.7,
+				kFriction: 0.6,
+			});
+			const boxes = [];
+			for (let i = 0; i < 5; i++) {
+				boxes.push(
+					w.createBody({
+						id: 10 + i,
+						x: 0,
+						y: 0.5 + i * 1.002,
+						z: 0,
+						shape: gearbox.shapes.BOX,
+						width: 1,
+						height: 1,
+						depth: 1,
+						density: 1.0,
+						sFriction: 0.7,
+						kFriction: 0.6,
+						canSleep: false,
+					}),
+				);
+			}
+			for (let s = 0; s < 45; s++) w.step();
+
+			const contacts = w.getDiagnosticContacts();
+			const islands = w.getDiagnosticIslands();
+			const bvh = w.getDiagnosticBvhNodes();
+			const inertia = w.getDiagnosticInertiaAxes();
+
+			if (!enableDiag) {
+				assert.equal(contacts.length, 0, "Disabled diagnostics must return 0 contacts");
+				assert.equal(islands.length, 0, "Disabled diagnostics must return 0 islands");
+				assert.equal(bvh.length, 0, "Disabled diagnostics must return 0 BVH nodes");
+				assert.equal(inertia.length, 0, "Disabled diagnostics must return 0 inertia records");
+			} else {
+				assert.ok(contacts.length > 0, "Enabled diagnostics must report contacts");
+				assert.equal(islands.length, 6, "Expected 6 island entries (floor + 5 boxes)");
+				assert.ok(bvh.length >= 6, "Expected BVH nodes >= fixture count");
+				assert.equal(inertia.length, 5, "Expected 5 dynamic inertia records");
+			}
+
+			const snapshot = boxes.map((b) => [b.x, b.y, b.z, b.qx, b.qy, b.qz, b.qw, b.vx, b.vy, b.vz]);
+			w.destroy();
+			return snapshot;
+		};
+
+		const offSnap = runStack(false);
+		const onSnap = runStack(true);
+		assert.deepEqual(onSnap, offSnap, "Opt-in diagnostics must be bit-identical to disabled run");
+	}
+
 	world.clear();
 	assert.equal(world.getBodyCount(), 0);
 	assert.equal(world.waterPlane, null);
 	assert.equal(world.getShapeDescriptor(liveMeshH), undefined);
 	world.destroy();
 
-	console.log("Gearbox3D WASM smoke test (Phases A-E) PASSED!");
+	console.log("Gearbox3D WASM smoke test (Phases A-E + Diagnostics) PASSED!");
 }
 
 run().catch((err) => {

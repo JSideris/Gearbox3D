@@ -318,6 +318,9 @@ public:
 
     size_t getPoolSize() const { return nodes.size(); }
 
+    // Read-only pre-order DFS diagnostic export (defined in world-diagnostics.cpp).
+    void collectDiagnosticNodes(std::vector<int32_t>& outInts, std::vector<float>& outFloats) const;
+
     float fatMargin = 0.05f;
     float velocityLeadScale = 0.05f;
 

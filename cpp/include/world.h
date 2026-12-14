@@ -29,6 +29,7 @@
 #include "aerodynamics.h"
 #include "buoyancy.h"
 #include "spatial-query.h"
+#include "diagnostics.h"
 
 class Body;
 class Fixture;
@@ -167,6 +168,11 @@ public:
     // Zero-copy spatial query buffers
     SpatialQueryBuffers queryBuffers;
 
+    // Opt-in, read-only diagnostic buffers (disabled by default for zero overhead)
+    DiagnosticBuffers diagBuffers;
+    bool diagnosticsEnabled = false;
+    size_t lastIslandCount = 0;
+
     // Simulation parameters (default right-handed Y-up gravity: 0, -9.81, 0)
     Vec3 gravity = {0.0f, -9.81f, 0.0f};
     float timeStep = 1.0f / 60.0f;
@@ -294,6 +300,16 @@ public:
     int getEventCount() const;
     void addEvent(int type, int bodyA, int bodyB, int fixtureA, int fixtureB, float impulse);
 
+    // --- Opt-In Read-Only Diagnostics ---
+    void setDiagnosticsEnabled(bool enabled);
+    bool getDiagnosticsEnabled() const;
+    int collectContactDiagnostics();
+    int collectIslandDiagnostics();
+    int collectBvhDiagnostics();
+    int collectInertiaDiagnostics();
+    int getAeroDiagnosticCount() const;
+    int getBuoyancyDiagnosticCount() const;
+
     // --- Main Simulation Step ---
     void step();
 
@@ -309,6 +325,18 @@ public:
     emscripten_val getBatchOffsetsView();
     emscripten_val getBatchInputView();
     emscripten_val getBatchExcludeView();
+    emscripten_val getDiagHeader();
+    emscripten_val getDiagContactIntsView();
+    emscripten_val getDiagContactFloatsView();
+    emscripten_val getDiagIslandIntsView();
+    emscripten_val getDiagBvhIntsView();
+    emscripten_val getDiagBvhFloatsView();
+    emscripten_val getDiagInertiaIntsView();
+    emscripten_val getDiagInertiaFloatsView();
+    emscripten_val getDiagAeroIntsView();
+    emscripten_val getDiagAeroFloatsView();
+    emscripten_val getDiagBuoyancyIntsView();
+    emscripten_val getDiagBuoyancyFloatsView();
 #endif
 
 private:

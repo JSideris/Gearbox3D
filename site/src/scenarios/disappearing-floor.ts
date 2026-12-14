@@ -118,6 +118,8 @@ export const disappearingFloorScenario: ScenarioDefinition = {
     waterPlane: false,
   },
   sourceFiles: ["site/src/scenarios/disappearing-floor.ts"],
+  failureSignature:
+    "If body removal fails to wake contacting sleepers, the left stack hangs mid-air after floor removal; if wake propagation leaks across islands, the right sleeper wakes or shifts.",
   docLinks: [{ label: "Sleep & Swap-and-Pop Architecture", href: "docs/" }],
   relatedTests: ["site/tests/phase2-headless.test.mjs"],
 

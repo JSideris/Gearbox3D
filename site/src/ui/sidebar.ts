@@ -13,6 +13,9 @@ const CATEGORY_ORDER: Array<{ id: "all" | ScenarioCategory; label: string }> = [
   { id: "terrain", label: "Terrain" },
   { id: "buoyancy", label: "Buoyancy" },
   { id: "aerodynamics", label: "Aerodynamics" },
+  { id: "queries", label: "Queries" },
+  { id: "architecture", label: "Architecture" },
+  { id: "stress", label: "Stress" },
 ];
 
 export interface SidebarOptions {
@@ -91,6 +94,8 @@ export class ScenarioSidebar {
       s.summary,
       s.category,
       s.learningObjective,
+      s.failureSignature ?? "",
+      ...s.relatedTests,
       ...s.tags,
     ]
       .join(" ")
