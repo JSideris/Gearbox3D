@@ -3,10 +3,27 @@
   "limitationsHref": "docs/?doc=limitations",
   "releases": [
     {
+      "version": "0.1.2",
+      "tag": "v0.1.2",
+      "date": "2026-12-15",
+      "status": "Current Release",
+      "summary": "Fixes unexpected rebounds and sideways impulses in sphere piles and other groups of touching bodies.",
+      "highlights": [
+        "Compute bounce speeds before applying cached impulses so a previous collision cannot trigger a second rebound.",
+        "Check whether bodies can close the gap during the current step before applying restitution.",
+        "Release cached friction when the normal impulse falls to zero."
+      ],
+      "knownLimitations": [
+        "Single-threaded WASM SIMD128 is the default browser mode; multi-threaded pthreads require cross-origin isolation headers (COOP/COEP) not available on GitHub Pages.",
+        "Velocity-space CFM soft springs prioritize real-time stability under contact loads and exhibit predictable phase lag on coarse 1-substep harmonic oscillators (documented in the Interleaved PGS Springs research note).",
+        "Continuous collision detection (CCD) uses speculative contacts and substeps rather than full swept TOI across arbitrary concave triangle meshes."
+      ]
+    },
+    {
       "version": "0.1.1",
       "tag": "v0.1.1",
       "date": "2026-12-14",
-      "status": "Current Release",
+      "status": "Previous Release",
       "summary": "Web-first 3D rigid-body physics engine with 4-wide Highway WASM SIMD128, zero-copy SoA TypeScript API, 3D KRB energy conservation, 3D buoyancy & aerodynamics, 92 interactive scenes, and verified cross-engine accuracy/scaling studies.",
       "highlights": [
         "Single-pass interleaved PGS solver (hard joints → 4-point persistent manifolds with 2-axis Coulomb friction → implicit CFM soft springs).",

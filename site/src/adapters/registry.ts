@@ -55,7 +55,7 @@ export const ADAPTER_DESCRIPTORS: Record<EngineId, AdapterDescriptor> = {
   gearbox3d: {
     id: "gearbox3d",
     name: "Gearbox3D",
-    version: BUILD_METADATA.packageVersion || "0.1.1",
+    version: BUILD_METADATA.packageVersion || "0.1.2",
     license: "ISC",
     licenseHref: null,
     packageName: "gearbox3d",

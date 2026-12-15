@@ -15,6 +15,11 @@ inline float angularEffectiveMass(const Vec3& r, const Vec3& axis, const SymMat3
     return rn.dot(invIrn);
 }
 
+// A speculative point can only rebound if the gap closes within this step.
+inline bool impactThisStep(float depth, float vn, float relativeVn, float dt) {
+    return relativeVn < -RESTITUTION_THRESHOLD && (depth >= 0.0f || vn * dt <= depth);
+}
+
 inline float krbRestingPositionScale(float relativeVn, float forceVn, float expectedDisplacement, float dt) {
     if (expectedDisplacement <= 1e-8f || dt <= 0.0f) return 1.0f;
     const float accVn = forceVn / dt;
@@ -70,10 +75,12 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
     const float imB = sB ? sB->im : b->getInverseMass();
     const SymMat3 invIA = sA ? sA->invI : a->getWorldInverseInertia();
     const SymMat3 invIB = sB ? sB->invI : b->getWorldInverseInertia();
-    const Vec3 vA = sA ? sA->v : a->getVelocity();
-    const Vec3 vB = sB ? sB->v : b->getVelocity();
-    const Vec3 wA = sA ? sA->w : a->getAngularVelocity();
-    const Vec3 wB = sB ? sB->w : b->getAngularVelocity();
+    // Body velocities are the pre-solve snapshot. SolverData already includes
+    // warm starts from earlier constraints, which must never drive restitution.
+    const Vec3 vA = a->getVelocity();
+    const Vec3 vB = b->getVelocity();
+    const Vec3 wA = a->getAngularVelocity();
+    const Vec3 wB = b->getAngularVelocity();
 
     const Vec3 forceDiff = b->getForceVelocity() - a->getForceVelocity();
     Vec3 forceWA{0.0f, 0.0f, 0.0f};
@@ -142,7 +149,7 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
             const float relativeVn = vn - forceVn;
             const float vBounce = -restitution * relativeVn;
             shouldBounce = enableRestitution && restitution > 0.0f &&
-                (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+                impactThisStep(cp.depth, vn, relativeVn, dt);
             if (suppressWakeBounce) shouldBounce = false;
 
             if (shouldBounce) {
@@ -155,7 +162,7 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
                 const float workTerm = 2.0f * accVn * expectedDisplacement;
                 const float vSurfSq = relativeVn * relativeVn + workTerm;
                 const float vFinal = restitution * std::sqrt(std::max(0.0f, vSurfSq));
-                cp.bias = (cp.depth < 0.0f) ? -std::max(vFinal, cp.depth / dt) : -vFinal;
+                cp.bias = -vFinal;
             } else {
                 if (cp.depth < 0.0f) {
                     cp.bias = suppressWakeBounce ? 0.0f : (-cp.depth / dt);
@@ -175,7 +182,7 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
         } else {
             const float relativeVn = vn;
             shouldBounce = enableRestitution && restitution > 0.0f &&
-                (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+                impactThisStep(cp.depth, vn, relativeVn, dt);
 
             const float scaleA = imA > 0.0f ? a->getGravityScale() : 0.0f;
             const float scaleB = imB > 0.0f ? b->getGravityScale() : 0.0f;
@@ -187,7 +194,7 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
             if (suppressWakeBounce) shouldBounce = false;
 
             if (shouldBounce) {
-                cp.bias = (cp.depth < 0.0f) ? -std::max(launchSpeed, cp.depth / dt) : -launchSpeed;
+                cp.bias = -launchSpeed;
             } else {
                 cp.bias = (cp.depth < 0.0f) ? (suppressWakeBounce ? 0.0f : (-cp.depth / dt)) : 0.0f;
             }
@@ -240,7 +247,9 @@ void ContactConstraint::solve(bool enableNormal, bool enableFriction) {
     if (enableFriction && staticFriction > 0.0f) {
         for (int i = 0; i < pointCount; ++i) {
             ContactPoint& cp = points[i];
-            if (cp.depth < 0.0f || cp.normalImpulse <= 0.0f) continue;
+            // A separating point must unwind any previously applied friction
+            // when its normal impulse drops to zero.
+            if (cp.depth < 0.0f) continue;
 
             Vec3 dv = (sB->v + sB->w.cross(cp.rB)) - (sA->v + sA->w.cross(cp.rA));
             float vt1 = dv.dot(tangent1);
@@ -465,10 +474,10 @@ void ContactConstraint::preSolveBatchSIMD(ContactSimdBatch& batch, float dt, boo
         posAxA[k] = pA.x; posAyA[k] = pA.y; posAzA[k] = pA.z;
         posBxA[k] = pB.x; posByA[k] = pB.y; posBzA[k] = pB.z;
 
-        Vec3 vA = sA ? sA->v : c->a->getVelocity();
-        Vec3 wA = sA ? sA->w : c->a->getAngularVelocity();
-        Vec3 vB = sB ? sB->v : c->b->getVelocity();
-        Vec3 wB = sB ? sB->w : c->b->getAngularVelocity();
+        Vec3 vA = c->a->getVelocity();
+        Vec3 wA = c->a->getAngularVelocity();
+        Vec3 vB = c->b->getVelocity();
+        Vec3 wB = c->b->getAngularVelocity();
         vAxA[k] = vA.x; vAyA[k] = vA.y; vAzA[k] = vA.z;
         wAxA[k] = wA.x; wAyA[k] = wA.y; wAzA[k] = wA.z;
         vBxA[k] = vB.x; vByA[k] = vB.y; vBzA[k] = vB.z;
@@ -539,11 +548,12 @@ void ContactConstraint::preSolveBatchSIMD(ContactSimdBatch& batch, float dt, boo
     const bool useKrb = enableKrb;
 #endif
 
-    // Keep original initial velocities for vn computation across manifold points (matches scalar preSolve!)
-    V128 curVAx = vAx, curVAy = vAy, curVAz = vAz;
-    V128 curWAx = wAx, curWAy = wAy, curWAz = wAz;
-    V128 curVBx = vBx, curVBy = vBy, curVBz = vBz;
-    V128 curWBx = wBx, curWBy = wBy, curWBz = wBz;
+    // Gather impact velocities from the body snapshot above. Accumulate only
+    // warm-start deltas here so earlier batches retain their solver impulses.
+    V128 curVAx = vZero, curVAy = vZero, curVAz = vZero;
+    V128 curWAx = vZero, curWAy = vZero, curWAz = vZero;
+    V128 curVBx = vZero, curVBy = vZero, curVBz = vZero;
+    V128 curWBx = vZero, curWBy = vZero, curWBz = vZero;
 
     for (int p = 0; p < maxPts; ++p) {
         alignas(16) float ptxA[4] = {}, ptyA[4] = {}, ptzA[4] = {};
@@ -623,7 +633,7 @@ void ContactConstraint::preSolveBatchSIMD(ContactSimdBatch& batch, float dt, boo
                 float relativeVn = vn - forceVn;
                 float vBounce = -restA[k] * relativeVn;
                 shouldBounce = enableRestitution && restA[k] > 0.0f &&
-                    (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+                    impactThisStep(cp.depth, vn, relativeVn, dt);
                 if (suppressWake[k]) shouldBounce = false;
                 if (shouldBounce) {
                     float expectedDisp = 0.0f;
@@ -634,7 +644,7 @@ void ContactConstraint::preSolveBatchSIMD(ContactSimdBatch& batch, float dt, boo
                     float accVn = (dt > 0.0f) ? (forceVn / dt) : 0.0f;
                     float vSurfSq = relativeVn * relativeVn + 2.0f * accVn * expectedDisp;
                     float vFinal = restA[k] * std::sqrt(std::max(0.0f, vSurfSq));
-                    cp.bias = (cp.depth < 0.0f) ? -std::max(vFinal, cp.depth / dt) : -vFinal;
+                    cp.bias = -vFinal;
                 } else {
                     if (cp.depth < 0.0f) {
                         cp.bias = suppressWake[k] ? 0.0f : (-cp.depth / dt);
@@ -650,12 +660,12 @@ void ContactConstraint::preSolveBatchSIMD(ContactSimdBatch& batch, float dt, boo
             } else {
                 float relativeVn = vn;
                 shouldBounce = enableRestitution && restA[k] > 0.0f &&
-                    (relativeVn < -RESTITUTION_THRESHOLD || (cp.depth < 0.0f && relativeVn < cp.depth / dt));
+                    impactThisStep(cp.depth, vn, relativeVn, dt);
                 float launchSpeed = restA[k] * std::max(0.0f, -relativeVn);
                 if (launchSpeed > 0.0f && launchSpeed <= closingGravA[k]) shouldBounce = false;
                 if (suppressWake[k]) shouldBounce = false;
                 if (shouldBounce) {
-                    cp.bias = (cp.depth < 0.0f) ? -std::max(launchSpeed, cp.depth / dt) : -launchSpeed;
+                    cp.bias = -launchSpeed;
                 } else {
                     cp.bias = (cp.depth < 0.0f) ? (suppressWake[k] ? 0.0f : (-cp.depth / dt)) : 0.0f;
                 }
@@ -724,12 +734,12 @@ void ContactConstraint::preSolveBatchSIMD(ContactSimdBatch& batch, float dt, boo
     for (int k = 0; k < 4; ++k) {
         if (!batch.ptrs[k]) continue;
         if (batch.sA[k] && batch.sA[k]->im > 0.0f) {
-            batch.sA[k]->v = {outVAx[k], outVAy[k], outVAz[k]};
-            batch.sA[k]->w = {outWAx[k], outWAy[k], outWAz[k]};
+            batch.sA[k]->v += Vec3{outVAx[k], outVAy[k], outVAz[k]};
+            batch.sA[k]->w += Vec3{outWAx[k], outWAy[k], outWAz[k]};
         }
         if (batch.sB[k] && batch.sB[k]->im > 0.0f) {
-            batch.sB[k]->v = {outVBx[k], outVBy[k], outVBz[k]};
-            batch.sB[k]->w = {outWBx[k], outWBy[k], outWBz[k]};
+            batch.sB[k]->v += Vec3{outVBx[k], outVBy[k], outVBz[k]};
+            batch.sB[k]->w += Vec3{outWBx[k], outWBy[k], outWBz[k]};
         }
     }
 }
@@ -856,7 +866,7 @@ void ContactConstraint::solveFastSIMD(ContactConstraint** batch) {
             V128 depth = depthArr[p];
             V128 fricMask = v128_and(active,
                 v128_and(v128_ge_f32(depth, vZero),
-                         v128_and(v128_gt_f32(sFric, vZero), v128_gt_f32(oldN, vZero))));
+                         v128_gt_f32(sFric, vZero)));
             if (!v128_any_true(fricMask)) continue;
 
             V128 rAx = rAxArr[p], rAy = rAyArr[p], rAz = rAzArr[p];
@@ -1054,7 +1064,7 @@ void ContactConstraint::solveFastBatchSIMD(ContactSimdBatch& batch, bool writeBa
             V128 depth = v128_load_f32(batch.depth[p]);
             V128 fricMask = v128_and(active,
                 v128_and(v128_ge_f32(depth, vZero),
-                         v128_and(v128_gt_f32(sFric, vZero), v128_gt_f32(oldN, vZero))));
+                         v128_gt_f32(sFric, vZero)));
             if (!v128_any_true(fricMask)) continue;
 
             V128 rAx = v128_load_f32(batch.rAx[p]), rAy = v128_load_f32(batch.rAy[p]), rAz = v128_load_f32(batch.rAz[p]);

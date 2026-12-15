@@ -193,3 +193,125 @@ TEST(Phase1CollisionAndEnergyTests, SphereRestsOnStaticBox) {
     EXPECT_NEAR(sphere->getY(), 0.5f, 0.05f);
     EXPECT_LT(sphere->getVelocity().magnitude(), 0.1f);
 }
+
+TEST(Phase1CollisionAndEnergyTests, SphereChainWarmStartCannotCreateAnotherImpact) {
+    for (bool krb : {false, true}) {
+        World world;
+        world.setGravity(0, 0, 0);
+        world.setTimeStep(1.0f / 60);
+        world.setHasKrb(krb);
+        auto incoming = makeSphereOpts(0, 0, 0, 0.5f);
+        incoming["vx"] = 3.0f;
+        world.createBody(1, incoming);
+        // Start one step into the impact so the separating pair stays in contact.
+        world.createBody(2, makeSphereOpts(0.95f, 0, 0, 0.5f));
+        world.createBody(3, makeSphereOpts(1.95f, 0, 0, 0.5f));
+        for (int step = 0; step < 3; ++step) {
+            world.step();
+            float speedSquared = 0, momentumPerMass = 0;
+            for (int id = 1; id <= 3; ++id) {
+                Vec3 v = world.getBody(id)->getVelocity();
+                speedSquared += v.magnitudeSquared();
+                momentumPerMass += v.x;
+            }
+            EXPECT_NEAR(momentumPerMass, 3.0f, 1e-4f);
+            EXPECT_NEAR(speedSquared, 9.0f, 1e-3f);
+        }
+    }
+}
+
+TEST(Phase1CollisionAndEnergyTests, SpheresCannotBounceAcrossUnreachableGap) {
+    for (bool krb : {false, true}) {
+        World world;
+        world.setGravity(0, 0, 0);
+        world.setTimeStep(1.0f / 60);
+        world.setHasKrb(krb);
+        world.setSpeculativeMargin(0.01f);
+        auto incoming = makeSphereOpts(0, 0, 0, 0.5f);
+        incoming["vx"] = 0.1f;
+        world.createBody(1, incoming);
+        world.createBody(2, makeSphereOpts(1.008f, 0, 0, 0.5f));
+        for (int i = 0; i < 4; ++i) {
+            world.step();
+            EXPECT_NEAR(world.getBody(1)->getVelocity().x, 0.1f, 1e-6f);
+            EXPECT_NEAR(world.getBody(2)->getVelocity().x, 0, 1e-6f);
+        }
+        world.step();
+        EXPECT_NEAR(world.getBody(2)->getVelocity().x, 0.1f, 1e-6f);
+    }
+}
+
+TEST(Phase1CollisionAndEnergyTests, SeparatingSpheresReleaseCachedFriction) {
+    World world;
+    world.setGravity(0, 0, 0);
+    world.setTimeStep(1.0f / 60);
+    auto incoming = makeSphereOpts(0, 0, 0, 0.5f, 1, 0.7f, 0.6f);
+    incoming["vx"] = 2.0f;
+    incoming["vy"] = 8.0f;
+    world.createBody(1, incoming);
+    world.createBody(2, makeSphereOpts(0.95f, 0, 0, 0.5f, 1, 0.7f, 0.6f));
+    world.step();
+    Body* ball = world.getBody(2);
+    Vec3 velocity = ball->getVelocity(), spin = ball->getAngularVelocity();
+    ASSERT_GT(velocity.y, 0.0f);
+    world.step();
+    EXPECT_LT((ball->getVelocity() - velocity).magnitude(), 1e-5f);
+    EXPECT_LT((ball->getAngularVelocity() - spin).magnitude(), 1e-5f);
+}
+
+TEST(Phase1CollisionAndEnergyTests, SphereImpactUsesPreWarmStartVelocitiesInEveryLane) {
+    World world;
+    world.setGravity(0, 0, 0);
+    ContactConstraint scalar[4], packed[4];
+    SolverData states[8], lanes[8];
+    ContactSimdBatch batch;
+    constexpr float dt = 1.0f / 60;
+    // Touching, separated beyond reach, within reach, and separating with friction.
+    const float speeds[] = {0, 0.1f, 2, -1};
+    const float gaps[] = {0, 0.008f, 0.008f, 0};
+    for (int i = 0; i < 4; ++i) {
+        int j = 2 * i;
+        auto opts = makeSphereOpts(0, i * 2, 0, 0.5f);
+        opts["vx"] = speeds[i];
+        world.createBody(j + 1, opts);
+        world.createBody(j + 2, makeSphereOpts(1 + gaps[i], i * 2, 0, 0.5f));
+        auto& c = scalar[i];
+        c.a = world.getBody(j + 1);
+        c.b = world.getBody(j + 2);
+        c.normal = {1, 0, 0};
+        c.restitution = 1;
+        c.pointCount = 1;
+        c.points[0].point = {0.5f + gaps[i] / 2, 2.0f * i, 0};
+        c.points[0].depth = -gaps[i];
+        states[j] = c.a->getSolverData();
+        states[j + 1] = c.b->getSolverData();
+        if (i == 0) states[j].v.x += 3; // Previous constraint's warm start.
+        if (i == 3) {
+            states[j].v.y = 1;
+            c.points[0].normalImpulse = 1;
+            c.points[0].tangentImpulse1 = 0.2f;
+        }
+        lanes[j] = states[j];
+        lanes[j + 1] = states[j + 1];
+        packed[i] = c;
+        c.context = {&states[j], &states[j + 1]};
+        packed[i].context = {&lanes[j], &lanes[j + 1]};
+        batch.ptrs[i] = &packed[i];
+        c.preSolve(dt, true, true, true, true);
+    }
+    ContactConstraint::preSolveBatchSIMD(batch, dt, true, true, true, true);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_FLOAT_EQ(scalar[i].points[0].bias, batch.bias[0][i]);
+        EXPECT_FLOAT_EQ(batch.bias[0][i], i == 2 ? -2 : gaps[i] / dt);
+    }
+    for (int iter = 0; iter < 3; ++iter) {
+        for (auto& c : scalar) c.solveFast();
+        ContactConstraint::solveFastBatchSIMD(batch, iter == 2);
+    }
+    EXPECT_NEAR(lanes[0].v.x, 1.5f, 1e-5f);
+    EXPECT_NEAR(lanes[6].v.y, 1, 1e-5f);
+    for (int j = 0; j < 8; ++j) {
+        EXPECT_LT((states[j].v - lanes[j].v).magnitude(), 1e-5f);
+        EXPECT_LT((states[j].w - lanes[j].w).magnitude(), 1e-5f);
+    }
+}
