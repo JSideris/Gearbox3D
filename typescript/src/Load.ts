@@ -8,7 +8,7 @@ export interface LoadSource {
 }
 
 // Mirrors cpp/include/load-reports.h. All vectors have world-space components.
-const STRIDE = 30;
+const STRIDE = 32;
 const kinds = [
   "force",
   "torque",
@@ -100,6 +100,18 @@ export class Load {
   get surfaceId() {
     const id = this.stream.ints[this.offset + 5];
     return id < 0 ? undefined : id;
+  }
+  /** Water displaced by this fixture (m³), sampled before integration. */
+  get displacedVolume() {
+    return this.kind === "buoyancy"
+      ? this.stream.floats[this.offset + 30]
+      : undefined;
+  }
+  /** Submerged fraction of this fixture's volume. */
+  get submergedFraction() {
+    return this.kind === "buoyancy"
+      ? this.stream.floats[this.offset + 31]
+      : undefined;
   }
   get step() {
     return this.stream.world.stepCount;

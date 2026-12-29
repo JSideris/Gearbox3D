@@ -72,6 +72,33 @@ if (!(sub.fraction > 0.35 && sub.fraction < 0.65 && sub.center !== null)) {
 world.destroy();
 ```
 
+## Fixture water loads
+
+Call `world.setLoadReportingEnabled(true)` before stepping. Read
+`fixture.getLoads()` for a single pontoon or filter `world.getLoads()` by
+`fixtureId`. The latter reuses the world's live buffer. Copy values before
+another step, restore or world mutation.
+
+- Each wet solid fixture contributes one `buoyancy` sample per active velocity
+  substep. Its `displacedVolume` is in m³ and `submergedFraction` is the
+  submerged share of that fixture. Sum volumes within **one** substep.
+  Dry fixtures, sensors, sleeping and disabled bodies produce no water rows.
+- `point` is the fixture's submerged centroid in world space. Divide
+  `linearImpulse` by `duration` for the force in newtons.
+- The drag model samples the flow at the compound's submerged centroid and
+  limits the force before reporting. Each `waterDrag` sample carries a share
+  of this applied impulse and intrinsic angular drag proportional to displaced
+  volume. This estimates the load distribution without resolving local
+  pressure or flow around each float. The weighted fixture points reproduce
+  the original drag moment.
+- About a mount, add `angularImpulse` and the cross product of
+  `point − mount` with `linearImpulse` for each water row. These rows
+  already account for the whole body. Adding diagnostic totals again
+  would double the load.
+
+Run `node examples/float-loads.mjs` after building to split two floating
+pontoons at a checkpoint and verify their support forces on replay.
+
 ## 3D Aerodynamics (`setAir`, `setAirGrid`, `setLiftingSurfaces`)
 
 ```ts exec

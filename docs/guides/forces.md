@@ -166,8 +166,9 @@ pure couple, with a second simulation restored after queuing the inputs.
   global damping and direct edits of raw buffers have no source rows.
 - `field` uses its field ID as `sourceId`. `lift` and `aeroDrag` record
   post-limit forces. Drag panels use their zero-based panel index as
-  `sourceId`. Wing lift and drag share `surfaceId`. Body-level `buoyancy`
-  and `waterDrag` include the center of buoyancy and intrinsic drag couples.
+  `sourceId`. Wing lift and drag share `surfaceId`. Each wet fixture has a `buoyancy`
+  row and, when drag acts, a `waterDrag` row at its submerged centroid.
+  See the [water load accounting guide](fluids.md#fixture-water-loads).
 - `world.getLoads()` returns pooled live views over WASM memory. Native
   buffers grow to peak demand without dropping rows. Body, fixture and
   joint `getLoads()` methods allocate filtered arrays of those same views.

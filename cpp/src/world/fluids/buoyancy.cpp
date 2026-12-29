@@ -47,10 +47,12 @@ void World::clearBuoyancy(int bodyId) {
     hasActiveBuoyancy = (water.density > 0.0f) && !buoyantBodies.empty();
 }
 
-Submersion3D World::getSubmersion(int bodyId) const {
+// Clip each fixture once. While reporting, use the new buoyancy rows as
+// scratch so we need neither a second geometry pass nor a temporary vector.
+static Submersion3D measureSubmersion(const Body* b, const WaterPlane3D& water,
+                                       LoadReports* reports = nullptr, float dt = 0) {
     Submersion3D res;
     if (water.density <= 0.0f) return res;
-    Body* b = getBody(bodyId);
     if (!b) return res;
 
     double totalSubVol = 0.0;
@@ -65,6 +67,12 @@ Submersion3D World::getSubmersion(int bodyId) const {
         totalSubVol += sv;
         totalBodyVol += tv;
         totalMoment += sm;
+        if (reports && sv > 0 && tv > 0) {
+            reports->append(LoadKind::Buoyancy, b->id, (sm * (1.0 / sv)).toVec3(), {}, {}, dt, f->id);
+            auto& row = reports->rows.back();
+            row.displacedVolume = static_cast<float>(sv);
+            row.submergedFraction = static_cast<float>(std::clamp(sv / tv, 0.0, 1.0));
+        }
     }
 
     if (totalSubVol > 1e-10) {
@@ -75,6 +83,10 @@ Submersion3D World::getSubmersion(int bodyId) const {
                            : 0.0f;
     }
     return res;
+}
+
+Submersion3D World::getSubmersion(int bodyId) const {
+    return measureSubmersion(getBody(bodyId), water);
 }
 
 void World::_applyBuoyancy(float dt) {
@@ -90,8 +102,12 @@ void World::_applyBuoyancy(float dt) {
         const BodyBuoyancy3D& cfg = kv.second;
         if (!b || !cfg.enabled || !b->isEnabled() || b->isSleeping || b->type != ObjectType::DYNAMIC_OBJECT) continue;
 
-        Submersion3D sub = getSubmersion(b->id);
-        if (sub.volume <= 1e-7f) continue;
+        const size_t firstWet = loadReports.rows.size();
+        Submersion3D sub = measureSubmersion(b, water, loadReports.enabled ? &loadReports : nullptr, dt);
+        if (sub.volume <= 1e-7f) {
+            if (loadReports.enabled) loadReports.rows.resize(firstWet);
+            continue;
+        }
 
         // Archimedes buoyant lift: F_b = -g * gScale * rho_water * V_sub
         Vec3 effG = gravity * b->getGravityScale();
@@ -101,12 +117,11 @@ void World::_applyBuoyancy(float dt) {
 
         b->applyForce(Fb);
         b->applyTorque(Tb);
-        if (loadReports.enabled) loadReports.append(LoadKind::Buoyancy, b->id, sub.center, Fb * dt, {}, dt);
 
         // Hydrodynamic linear & angular drag (clamped to avoid single-step velocity reversal)
         float linDrag = cfg.linearDrag > 0.0f ? cfg.linearDrag : (water.drag ? 1.5f : 0.0f);
         float angDrag = cfg.angularDrag > 0.0f ? cfg.angularDrag : (water.drag ? 1.5f : 0.0f);
-        Vec3 dragForceApplied{};
+        Vec3 dragForceApplied{}, dragTorqueApplied{};
 
         if (linDrag > 0.0f) {
             Vec3 vRel = (b->getVelocity() + b->getAngularVelocity().cross(rCb)) - water.velocity;
@@ -127,7 +142,6 @@ void World::_applyBuoyancy(float dt) {
                     b->applyForce(fDrag);
                     b->applyTorque(rCb.cross(fDrag));
                     dragForceApplied = fDrag;
-                    if (loadReports.enabled) loadReports.append(LoadKind::WaterDrag, b->id, sub.center, fDrag * dt, {}, dt);
                 }
             }
         }
@@ -142,7 +156,26 @@ void World::_applyBuoyancy(float dt) {
             SymMat3 worldI = Mat3::fromQuat(b->getOrientation()).transformSymMat3(localI);
             Vec3 tDrag = -(worldI * w) * k;
             b->applyTorque(tDrag);
-            if (loadReports.enabled) loadReports.append(LoadKind::WaterDrag, b->id, b->getPosition(), {}, tDrag * dt, dt);
+            dragTorqueApplied = tDrag;
+        }
+
+        if (loadReports.enabled) {
+            // The existing drag model evaluates velocity at the aggregate wet
+            // centroid. Volume weighting preserves both its net impulse and
+            // the first moment of that impulse, including after force limits.
+            const size_t endWet = loadReports.rows.size();
+            const bool hasDrag = dragForceApplied.magnitudeSquared() > 0 ||
+                                 dragTorqueApplied.magnitudeSquared() > 0;
+            for (size_t i = firstWet; i < endWet; ++i) {
+                auto& wet = loadReports.rows[i];
+                wet.linearImpulse = -effG * (water.density * wet.displacedVolume * dt);
+                if (hasDrag) {
+                    const float shareDt = dt * (wet.displacedVolume / sub.volume);
+                    loadReports.append(LoadKind::WaterDrag, b->id, wet.point,
+                                       dragForceApplied * shareDt, dragTorqueApplied * shareDt,
+                                       dt, wet.fixtureId);
+                }
+            }
         }
 
         if (diagnosticsEnabled) {

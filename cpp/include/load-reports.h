@@ -21,8 +21,10 @@ struct LoadRecord {
     Vec3 point, linearImpulse, angularImpulse;
     // Included in the totals above. Never sum a component twice.
     Vec3 motorLinearImpulse{}, motorAngularImpulse{}, limitLinearImpulse{}, limitAngularImpulse{};
+    // Wet geometry is attached to buoyancy rows only, once per fixture and velocity substep.
+    float displacedVolume = 0, submergedFraction = 0;
 };
-static_assert(sizeof(LoadRecord) == 30 * 4, "Update Load.ts when changing the row layout");
+static_assert(sizeof(LoadRecord) == 32 * 4, "Update Load.ts when changing the row layout");
 
 // Metadata for the SoA application queues. Offsets and force axes are
 // world-oriented and remain fixed over the velocity substeps of a tick.
