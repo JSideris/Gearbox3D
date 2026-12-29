@@ -32,7 +32,7 @@ Upon `new World()`, C++ pre-allocates contiguous Structure-of-Arrays (SoA) vecto
 
 | Buffer | Stride | Fields / Object | Approx Size |
 | --- | --- | --- | --- |
-| `liveBodyFloatData` | `MAX_BODIES` (10,000) | 64 floats | 2.56 MB |
+| `liveBodyFloatData` | `MAX_BODIES` (10,000) | 67 floats | 2.68 MB |
 | `liveBodyIntData` | `MAX_BODIES` (10,000) | 4 ints | 160 KB |
 | `liveFixtureFloatData` | `MAX_FIXTURES` (10,000) | 24 floats | 960 KB |
 | `liveFixtureIntData` | `MAX_FIXTURES` (10,000) | 8 ints | 320 KB |
@@ -61,7 +61,7 @@ Gearbox3D keeps `liveFixtureFloatData` lean (24 floats: local transform, primiti
 ## Defaults & Units
 
 - `MAX_BODIES = 10000`, `MAX_FIXTURES = 10000`
-- `BODY_SIZE_F = 64` (`Float32`), `BODY_SIZE_I = 4` (`Int32`)
+- `BODY_SIZE_F = 67` (`Float32`), `BODY_SIZE_I = 4` (`Int32`)
 - `FIXTURE_SIZE_F = 24` (`Float32`), `FIXTURE_SIZE_I = 8` (`Int32`)
 - `world.getMemoryUsage()` reports total estimated world + JS wrapper memory usage in bytes (pair with `gearbox.getWasmMemory()` for linear WASM heap size).
 

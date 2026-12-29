@@ -124,3 +124,11 @@ The world checks all wrappers before toggling any of them.
 
 Run `node examples/body-exclusion.mjs` from a built checkout to replay a
 high-speed crossing while the suspended body is absent from collisions.
+
+## Asymmetric compound inertia
+
+Place the fixture mass center at the body origin. Each solid fixture contributes its rotated centroidal tensor plus the parallel-axis offset about that origin. The tensor retains all six symmetric entries in kg·m², so an angular impulse along X can also produce Y and Z rotation.
+
+Use `body.localInertiaTensor` for the mass tensor, `body.localInverseInertiaTensor` for its inverse, and `body.worldInverseInertia` for the rotated inverse. The legacy `body.localInverseInertia` vector gives just the three diagonal entries of the inverse. Taking their reciprocals is only correct in principal axes. Use `body.rotationalKineticEnergy` for the full quadratic form in joules. The inertia overlay shows the principal directions and moments.
+
+Run `node examples/compound-inertia.mjs` after building to check a two-cube assembly. A unit X angular impulse produces angular velocity (1.68421, 0.63158, 0) rad/s.

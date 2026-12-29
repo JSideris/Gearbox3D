@@ -78,6 +78,8 @@ public:
     void setMass(float m);
     float getInverseMass() const;
     Vec3 getLocalInverseInertia() const;
+    SymMat3 getLocalInverseInertiaTensor() const;
+    void setLocalInverseInertiaTensor(const SymMat3& tensor);
     SymMat3 getWorldInverseInertia() const;
     void updateWorldInverseInertia();
     void recomputeMassProperties();

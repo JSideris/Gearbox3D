@@ -10,7 +10,7 @@ export const BODY_TYPE_OFFSET = 1;
 export const BODY_FLAGS_OFFSET = 2;
 export const BODY_FIXTURE_COUNT_OFFSET = 3;
 
-export const BODY_SIZE_F = 64; // MUST match BODY_FDATA_EPO in cpp/include/constants.h
+export const BODY_SIZE_F = 67; // MUST match BODY_FDATA_EPO in cpp/include/constants.h
 export const BODY_X_OFFSET = 0;
 export const BODY_Y_OFFSET = 1;
 export const BODY_Z_OFFSET = 2;
@@ -75,6 +75,9 @@ export const BODY_FORCE_VY_OFFSET = 60;
 export const BODY_FORCE_VZ_OFFSET = 61;
 export const BODY_SLEEP_MOTION_OFFSET = 62;
 export const BODY_RESERVED_OFFSET = 63;
+export const BODY_INV_IXY_OFFSET = 64;
+export const BODY_INV_IXZ_OFFSET = 65;
+export const BODY_INV_IYZ_OFFSET = 66;
 
 // --- Fixture Data Layout ---
 export const FIXTURE_SIZE_I = 8;

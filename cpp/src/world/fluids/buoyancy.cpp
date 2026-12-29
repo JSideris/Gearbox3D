@@ -135,13 +135,9 @@ void World::_applyBuoyancy(float dt) {
             float maxRate = 0.9f / dt;
             float k = std::min(angDrag * sub.fraction, maxRate);
             // Inertia-aware world torque: T = -(I_world * w) * k => dw = -w * (k * dt)
-            Vec3 invI = b->getLocalInverseInertia();
-            Vec3 localI{
-                (invI.x > 1e-8f) ? (1.0f / invI.x) : 0.0f,
-                (invI.y > 1e-8f) ? (1.0f / invI.y) : 0.0f,
-                (invI.z > 1e-8f) ? (1.0f / invI.z) : 0.0f
-            };
-            SymMat3 worldI = Mat3::fromQuat(b->getOrientation()).transformDiagonalInertia(localI);
+            SymMat3 localI;
+            b->getLocalInverseInertiaTensor().tryInverse(localI);
+            SymMat3 worldI = Mat3::fromQuat(b->getOrientation()).transformSymMat3(localI);
             Vec3 tDrag = -(worldI * w) * k;
             b->applyTorque(tDrag);
         }

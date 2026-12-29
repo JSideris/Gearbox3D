@@ -1,7 +1,4 @@
 import {
-  BODY_INV_IX_OFFSET,
-  BODY_INV_IY_OFFSET,
-  BODY_INV_IZ_OFFSET,
   BODY_TYPES,
 } from "../../../typescript/src/constants.js";
 import type { World } from "../../../typescript/src/world.js";
@@ -151,24 +148,12 @@ export function computeEnergyBreakdown(
   let keLinJ = 0;
   let keRotJ = 0;
   let peJ = 0;
-  const floats = world.bodyFloats;
   world.iterateBodies((b) => {
     if (b.type !== BODY_TYPES.DYNAMIC_OBJECT || b.mass <= 0) return;
     const m = b.mass;
     keLinJ += 0.5 * m * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz);
     peJ += m * gravityMag * b.gScale * b.y;
-    const wLocal = b.worldDirectionToLocal({ x: b.wx, y: b.wy, z: b.wz });
-    const invIx = floats.get(b.index, BODY_INV_IX_OFFSET);
-    const invIy = floats.get(b.index, BODY_INV_IY_OFFSET);
-    const invIz = floats.get(b.index, BODY_INV_IZ_OFFSET);
-    const ix = invIx > 1e-8 ? 1 / invIx : 0;
-    const iy = invIy > 1e-8 ? 1 / invIy : 0;
-    const iz = invIz > 1e-8 ? 1 / invIz : 0;
-    keRotJ +=
-      0.5 *
-      (ix * wLocal.x * wLocal.x +
-        iy * wLocal.y * wLocal.y +
-        iz * wLocal.z * wLocal.z);
+    keRotJ += b.rotationalKineticEnergy;
   });
   return {
     keLinJ,

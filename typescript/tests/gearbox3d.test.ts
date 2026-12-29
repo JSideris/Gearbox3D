@@ -50,6 +50,9 @@ describe("Gearbox3D SoA Layout & BufferAccessor", () => {
     expect(C.BODY_QW_OFFSET).toBe(readMacro("BODY_FDATA_QW"));
     expect(C.BODY_WZ_OFFSET).toBe(readMacro("BODY_FDATA_WZ"));
     expect(C.BODY_W_INV_IYZ_OFFSET).toBe(readMacro("BODY_FDATA_W_INV_IYZ"));
+    expect(C.BODY_INV_IXY_OFFSET).toBe(readMacro("BODY_FDATA_INV_IXY"));
+    expect(C.BODY_INV_IXZ_OFFSET).toBe(readMacro("BODY_FDATA_INV_IXZ"));
+    expect(C.BODY_INV_IYZ_OFFSET).toBe(readMacro("BODY_FDATA_INV_IYZ"));
     expect(C.BODY_PREV_QW_OFFSET).toBe(readMacro("BODY_FDATA_PREV_QW"));
     expect(C.FIXTURE_AZ2_OFFSET).toBe(readMacro("FIXTURE_FDATA_AZ2"));
   });

@@ -234,18 +234,11 @@ export const rotatedFixtureInertiaScenario: ScenarioDefinition = {
       expHullI: number;
     }>("expected")!;
 
-    const invI = (b: typeof rod) =>
-      b ? b.localInverseInertia : { x: 0, y: 0, z: 0 };
-    const toI = (v: number) => (v > 1e-8 ? 1 / v : 0);
-
-    const rodInv = invI(rod);
-    const compInv = invI(comp);
-    const hullInv = invI(hull);
-
-    const rodIx = toI(rodInv.x);
-    const rodIy = toI(rodInv.y);
-    const compIx = toI(compInv.x);
-    const hullIx = toI(hullInv.x);
+    const rodInertia = rod?.localInertiaTensor;
+    const rodIx = rodInertia?.xx ?? 0;
+    const rodIy = rodInertia?.yy ?? 0;
+    const compIx = comp?.localInertiaTensor.xx ?? 0;
+    const hullIx = hull?.localInertiaTensor.xx ?? 0;
 
     const rodErr =
       Math.max(

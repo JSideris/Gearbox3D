@@ -233,6 +233,26 @@ Vec3 Body::getLocalInverseInertia() const {
     };
 }
 
+SymMat3 Body::getLocalInverseInertiaTensor() const {
+    const Vec3 d = getLocalInverseInertia();
+    const auto& f = world.liveBodyFloatData;
+    return {d.x, d.y, d.z,
+        f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IXY)],
+        f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IXZ)],
+        f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IYZ)]};
+}
+
+void Body::setLocalInverseInertiaTensor(const SymMat3& tensor) {
+    auto& f = world.liveBodyFloatData;
+    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IX)] = tensor.xx;
+    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IY)] = tensor.yy;
+    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IZ)] = tensor.zz;
+    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IXY)] = tensor.xy;
+    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IXZ)] = tensor.xz;
+    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IYZ)] = tensor.yz;
+    updateWorldInverseInertia();
+}
+
 SymMat3 Body::getWorldInverseInertia() const {
     auto& f = world.liveBodyFloatData;
     return {
@@ -257,7 +277,7 @@ void Body::updateWorldInverseInertia() {
         return;
     }
     Mat3 R = Mat3::fromQuat(getOrientation());
-    SymMat3 worldInvI = R.transformDiagonalInertia(getLocalInverseInertia());
+    SymMat3 worldInvI = R.transformSymMat3(getLocalInverseInertiaTensor());
     f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_W_INV_IXX)] = worldInvI.xx;
     f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_W_INV_IYY)] = worldInvI.yy;
     f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_W_INV_IZZ)] = worldInvI.zz;
@@ -271,15 +291,12 @@ void Body::recomputeMassProperties() {
     if (type != ObjectType::DYNAMIC_OBJECT) {
         f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_M)] = 0.0f;
         f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_IM)] = 0.0f;
-        f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IX)] = 0.0f;
-        f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IY)] = 0.0f;
-        f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IZ)] = 0.0f;
-        updateWorldInverseInertia();
+        setLocalInverseInertiaTensor({});
         return;
     }
 
     float totalMass = 0.0f;
-    Vec3 totalInertia{0.0f, 0.0f, 0.0f};
+    SymMat3 totalInertia;
     for (Fixture* fix : fixtures) {
         if (!fix || fix->isSensor()) continue;
         MassData3D md = fix->getMassData();
@@ -290,29 +307,36 @@ void Body::recomputeMassProperties() {
         const Mat3 R = Mat3::fromQuat(localQ);
         const SymMat3 rotI = R.transformSymMat3(md.inertiaCom);
         const Vec3 p = fix->getLocalPosition() + localQ.rotate(md.center);
-        totalInertia.x += rotI.xx + md.mass * (p.y * p.y + p.z * p.z);
-        totalInertia.y += rotI.yy + md.mass * (p.x * p.x + p.z * p.z);
-        totalInertia.z += rotI.zz + md.mass * (p.x * p.x + p.y * p.y);
+        totalInertia.xx += rotI.xx + md.mass * (p.y * p.y + p.z * p.z);
+        totalInertia.yy += rotI.yy + md.mass * (p.x * p.x + p.z * p.z);
+        totalInertia.zz += rotI.zz + md.mass * (p.x * p.x + p.y * p.y);
+        totalInertia.xy += rotI.xy - md.mass * p.x * p.y;
+        totalInertia.xz += rotI.xz - md.mass * p.x * p.z;
+        totalInertia.yz += rotI.yz - md.mass * p.y * p.z;
     }
 
     bool fixedMass = (world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)] & HAS_FIXED_MASS) != 0;
     float finalMass = fixedMass ? getMass() : totalMass;
     if (fixedMass && totalMass > 1e-6f) {
         float scale = finalMass / totalMass;
-        totalInertia *= scale;
+        totalInertia.xx *= scale;
+        totalInertia.yy *= scale;
+        totalInertia.zz *= scale;
+        totalInertia.xy *= scale;
+        totalInertia.xz *= scale;
+        totalInertia.yz *= scale;
     } else if (finalMass > 0.0f && totalMass <= 1e-6f) {
         // Fallback unit sphere inertia when mass is explicit without solid fixtures
         float i = 0.4f * finalMass;
-        totalInertia = {i, i, i};
+        totalInertia = SymMat3::diagonal(i, i, i);
     }
 
     f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_M)] = finalMass;
     f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_IM)] = (finalMass > 1e-6f) ? (1.0f / finalMass) : 0.0f;
-    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IX)] = (totalInertia.x > 1e-6f) ? (1.0f / totalInertia.x) : 0.0f;
-    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IY)] = (totalInertia.y > 1e-6f) ? (1.0f / totalInertia.y) : 0.0f;
-    f[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_INV_IZ)] = (totalInertia.z > 1e-6f) ? (1.0f / totalInertia.z) : 0.0f;
-
-    updateWorldInverseInertia();
+    SymMat3 inverse;
+    // A degenerate mass distribution has no invertible angular response.
+    totalInertia.tryInverse(inverse);
+    setLocalInverseInertiaTensor(inverse);
 }
 
 float Body::getGravityScale() const { return world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_G_SCALE)]; }

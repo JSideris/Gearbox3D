@@ -28,6 +28,9 @@ import {
   BODY_INV_IX_OFFSET,
   BODY_INV_IY_OFFSET,
   BODY_INV_IZ_OFFSET,
+  BODY_INV_IXY_OFFSET,
+  BODY_INV_IXZ_OFFSET,
+  BODY_INV_IYZ_OFFSET,
   BODY_W_INV_IXX_OFFSET,
   BODY_W_INV_IYY_OFFSET,
   BODY_W_INV_IZZ_OFFSET,
@@ -95,6 +98,15 @@ function quatRotate(q: QuatLike, v: Vec3Like): Vec3Like {
     y: v.y + q.w * ty + (q.z * tx - q.x * tz),
     z: v.z + q.w * tz + (q.x * ty - q.y * tx),
   };
+}
+
+export interface InertiaTensor {
+  xx: number;
+  yy: number;
+  zz: number;
+  xy: number;
+  xz: number;
+  yz: number;
 }
 
 export class Body {
@@ -356,14 +368,53 @@ export class Body {
     };
   }
 
-  get worldInverseInertia(): {
-    xx: number;
-    yy: number;
-    zz: number;
-    xy: number;
-    xz: number;
-    yz: number;
-  } {
+  /** Six entries of the symmetric inverse inertia about the body origin. */
+  get localInverseInertiaTensor(): InertiaTensor {
+    return {
+      xx: this.floats.get(BODY_INV_IX_OFFSET),
+      yy: this.floats.get(BODY_INV_IY_OFFSET),
+      zz: this.floats.get(BODY_INV_IZ_OFFSET),
+      xy: this.floats.get(BODY_INV_IXY_OFFSET),
+      xz: this.floats.get(BODY_INV_IXZ_OFFSET),
+      yz: this.floats.get(BODY_INV_IYZ_OFFSET),
+    };
+  }
+
+  /** Local inertia in kg·m². A body without angular response returns zeros. */
+  get localInertiaTensor(): InertiaTensor {
+    const { xx, yy, zz, xy, xz, yz } = this.localInverseInertiaTensor;
+    const a = yy * zz - yz * yz;
+    const b = xz * yz - xy * zz;
+    const c = xy * yz - xz * yy;
+    const det = xx * a + xy * b + xz * c;
+    if (!(det > 0)) return { xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0 };
+    return {
+      xx: a / det,
+      yy: (xx * zz - xz * xz) / det,
+      zz: (xx * yy - xy * xy) / det,
+      xy: b / det,
+      xz: c / det,
+      yz: (xy * xz - xx * yz) / det,
+    };
+  }
+
+  /** ½ ωᵀ I ω in joules, including the off-diagonal coupling terms. */
+  get rotationalKineticEnergy(): number {
+    const { x, y, z } = this.worldDirectionToLocal({
+      x: this.wx,
+      y: this.wy,
+      z: this.wz,
+    });
+    const t = this.localInertiaTensor;
+    return (
+      0.5 * (t.xx * x * x + t.yy * y * y + t.zz * z * z) +
+      t.xy * x * y +
+      t.xz * x * z +
+      t.yz * y * z
+    );
+  }
+
+  get worldInverseInertia(): InertiaTensor {
     return {
       xx: this.floats.get(BODY_W_INV_IXX_OFFSET),
       yy: this.floats.get(BODY_W_INV_IYY_OFFSET),

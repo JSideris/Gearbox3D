@@ -13,7 +13,7 @@
 #define BODY_IDATA_FLAGS 2
 #define BODY_IDATA_FIXTURE_COUNT 3
 
-#define BODY_FDATA_EPO 64
+#define BODY_FDATA_EPO 67
 // Position (world)
 #define BODY_FDATA_X 0
 #define BODY_FDATA_Y 1
@@ -91,6 +91,9 @@
 #define BODY_FDATA_FORCE_VZ 61
 #define BODY_FDATA_SLEEP_MOTION 62
 #define BODY_FDATA_RESERVED 63
+#define BODY_FDATA_INV_IXY 64
+#define BODY_FDATA_INV_IXZ 65
+#define BODY_FDATA_INV_IYZ 66
 
 #define GET_BODY_IDATA_INDEX(idx, offset) ((offset) * MAX_BODIES + (idx))
 #define GET_BODY_FDATA_INDEX(idx, offset) ((offset) * MAX_BODIES + (idx))

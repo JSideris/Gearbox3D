@@ -17,6 +17,22 @@ struct SymMat3 {
         return {x, y, z, 0.0f, 0.0f, 0.0f};
     }
 
+    // Positive-definite symmetric inverse, using double cofactors to avoid
+    // overflow in float determinant products. Invalid input leaves out intact.
+    bool tryInverse(SymMat3& out) const {
+        const double a = xx, b = yy, c = zz, d = xy, e = xz, f = yz;
+        const double A = b*c - f*f, B = a*c - e*e, C = a*b - d*d;
+        const double D = e*f - c*d, E = d*f - b*e, F = d*e - a*f;
+        const double det = a*A + d*D + e*E;
+        if (!(a > 0 && C > 0 && det > 0)) return false;
+        const SymMat3 inv{float(A/det), float(B/det), float(C/det),
+                          float(D/det), float(E/det), float(F/det)};
+        if (!std::isfinite(inv.xx) || !std::isfinite(inv.yy) || !std::isfinite(inv.zz) ||
+            !std::isfinite(inv.xy) || !std::isfinite(inv.xz) || !std::isfinite(inv.yz)) return false;
+        out = inv;
+        return true;
+    }
+
     Vec3 operator*(const Vec3& v) const {
         return {
             xx * v.x + xy * v.y + xz * v.z,

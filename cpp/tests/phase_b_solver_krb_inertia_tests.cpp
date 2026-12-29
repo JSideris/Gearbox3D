@@ -42,13 +42,10 @@ float computeRigidBodyMechanicalEnergy(const Body* b, float gravityMag) {
     const Vec3 v = b->getVelocity();
     const Vec3 w = b->getAngularVelocity();
     const Quat q = b->getOrientation();
-    const Vec3 invI = b->getLocalInverseInertia();
+    SymMat3 inertia;
+    b->getLocalInverseInertiaTensor().tryInverse(inertia);
     const Vec3 wLocal = q.inverseRotate(w);
-
-    float rotKE = 0.0f;
-    if (invI.x > 1e-8f) rotKE += 0.5f * (wLocal.x * wLocal.x) / invI.x;
-    if (invI.y > 1e-8f) rotKE += 0.5f * (wLocal.y * wLocal.y) / invI.y;
-    if (invI.z > 1e-8f) rotKE += 0.5f * (wLocal.z * wLocal.z) / invI.z;
+    const float rotKE = 0.5f * wLocal.dot(inertia * wLocal);
 
     const float linKE = 0.5f * m * v.magnitudeSquared();
     const float potE = m * gravityMag * b->getY();

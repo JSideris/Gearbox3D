@@ -190,6 +190,36 @@ int World::collectBvhDiagnostics() {
     return static_cast<int>(diagBuffers.bvhInts.size() / 6);
 }
 
+namespace {
+// Cyclic Jacobi rotations are only needed by the opt-in principal-axis overlay.
+// A diagonal input retains its original axis order, including repeated moments.
+void principalAxes(const SymMat3& t, Vec3 axes[3], float moments[3]) {
+    double a[3][3] = {{t.xx,t.xy,t.xz}, {t.xy,t.yy,t.yz}, {t.xz,t.yz,t.zz}};
+    for (int sweep = 0; sweep < 8; ++sweep) {
+        bool changed = false;
+        for (int p = 0; p < 2; ++p) for (int q = p+1; q < 3; ++q) {
+            if (std::abs(a[p][q]) <= 1e-10 * (std::abs(a[p][p]) + std::abs(a[q][q]))) continue;
+            changed = true;
+            const double tau = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+            const double tanTheta = std::copysign(1., tau) / (std::abs(tau) + std::sqrt(1 + tau*tau));
+            const double c = 1 / std::sqrt(1 + tanTheta*tanTheta), s = c*tanTheta;
+            const int k = 3 - p - q;
+            const double kp = a[k][p], kq = a[k][q];
+            a[k][p] = a[p][k] = c*kp - s*kq;
+            a[k][q] = a[q][k] = s*kp + c*kq;
+            a[p][p] -= tanTheta*a[p][q];
+            a[q][q] += tanTheta*a[p][q];
+            a[p][q] = a[q][p] = 0;
+            const Vec3 prev = axes[p];
+            axes[p] = prev*float(c) - axes[q]*float(s);
+            axes[q] = prev*float(s) + axes[q]*float(c);
+        }
+        if (!changed) break;
+    }
+    for (int i=0; i<3; ++i) moments[i] = a[i][i] > 0 ? float(1 / a[i][i]) : 0;
+}
+} // namespace
+
 int World::collectInertiaDiagnostics() {
     if (!diagnosticsEnabled) return 0;
 
@@ -206,33 +236,21 @@ int World::collectInertiaDiagnostics() {
         Vec3 c = b->getPosition();
         float mass = b->getMass();
         Quat q = b->getOrientation();
-        Vec3 invI = b->getLocalInverseInertia();
-
-        Vec3 ax = q.rotate({1.0f, 0.0f, 0.0f});
-        Vec3 ay = q.rotate({0.0f, 1.0f, 0.0f});
-        Vec3 az = q.rotate({0.0f, 0.0f, 1.0f});
-
-        float ix = (invI.x > 1e-8f) ? (1.0f / invI.x) : 0.0f;
-        float iy = (invI.y > 1e-8f) ? (1.0f / invI.y) : 0.0f;
-        float iz = (invI.z > 1e-8f) ? (1.0f / invI.z) : 0.0f;
+        Vec3 axes[] = {q.rotate({1,0,0}), q.rotate({0,1,0}), q.rotate({0,0,1})};
+        float moments[3];
+        principalAxes(b->getLocalInverseInertiaTensor(), axes, moments);
 
         diagBuffers.inertiaInts.push_back(b->id);
         diagBuffers.inertiaFloats.push_back(c.x);
         diagBuffers.inertiaFloats.push_back(c.y);
         diagBuffers.inertiaFloats.push_back(c.z);
         diagBuffers.inertiaFloats.push_back(mass);
-        diagBuffers.inertiaFloats.push_back(ax.x);
-        diagBuffers.inertiaFloats.push_back(ax.y);
-        diagBuffers.inertiaFloats.push_back(ax.z);
-        diagBuffers.inertiaFloats.push_back(ix);
-        diagBuffers.inertiaFloats.push_back(ay.x);
-        diagBuffers.inertiaFloats.push_back(ay.y);
-        diagBuffers.inertiaFloats.push_back(ay.z);
-        diagBuffers.inertiaFloats.push_back(iy);
-        diagBuffers.inertiaFloats.push_back(az.x);
-        diagBuffers.inertiaFloats.push_back(az.y);
-        diagBuffers.inertiaFloats.push_back(az.z);
-        diagBuffers.inertiaFloats.push_back(iz);
+        for (int i=0; i<3; ++i) {
+            diagBuffers.inertiaFloats.push_back(axes[i].x);
+            diagBuffers.inertiaFloats.push_back(axes[i].y);
+            diagBuffers.inertiaFloats.push_back(axes[i].z);
+            diagBuffers.inertiaFloats.push_back(moments[i]);
+        }
     }
 
     if (diagBuffers.inertiaInts.data() != prevI ||

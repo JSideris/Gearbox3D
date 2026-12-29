@@ -1,8 +1,5 @@
 import type { Body } from "../../../typescript/src/Body.js";
 import {
-  BODY_INV_IX_OFFSET,
-  BODY_INV_IY_OFFSET,
-  BODY_INV_IZ_OFFSET,
   BODY_TYPES,
   HAS_AABB_COLLISION,
   HAS_AERODYNAMICS,
@@ -213,34 +210,15 @@ function getBodyTypeName(type: number): "dynamic" | "fixed" | "kinematic" {
   return "dynamic";
 }
 
-function computeBodyInertiaAndKe(world: World, body: Body) {
-  const floats = world.bodyFloats;
-  const invIx = floats.get(body.index, BODY_INV_IX_OFFSET);
-  const invIy = floats.get(body.index, BODY_INV_IY_OFFSET);
-  const invIz = floats.get(body.index, BODY_INV_IZ_OFFSET);
-  const ix = invIx > 1e-8 ? 1 / invIx : 0;
-  const iy = invIy > 1e-8 ? 1 / invIy : 0;
-  const iz = invIz > 1e-8 ? 1 / invIz : 0;
-
+function computeBodyInertiaAndKe(body: Body) {
+  const { xx: ix, yy: iy, zz: iz } = body.localInertiaTensor;
   const isDyn = body.type === BODY_TYPES.DYNAMIC_OBJECT && body.mass > 0;
   const keLinJ = isDyn
     ? 0.5 *
       body.mass *
       (body.vx * body.vx + body.vy * body.vy + body.vz * body.vz)
     : 0;
-  let keRotJ = 0;
-  if (isDyn) {
-    const wLocal = body.worldDirectionToLocal({
-      x: body.wx,
-      y: body.wy,
-      z: body.wz,
-    });
-    keRotJ =
-      0.5 *
-      (ix * wLocal.x * wLocal.x +
-        iy * wLocal.y * wLocal.y +
-        iz * wLocal.z * wLocal.z);
-  }
+  const keRotJ = isDyn ? body.rotationalKineticEnergy : 0;
   return {
     localInertia: [ix, iy, iz] as [number, number, number],
     keLinJ,
@@ -262,7 +240,7 @@ export function inspectBody(
   if (!body) return null;
 
   const rawFlags = body.flags;
-  const { localInertia, keLinJ, keRotJ } = computeBodyInertiaAndKe(world, body);
+  const { localInertia, keLinJ, keRotJ } = computeBodyInertiaAndKe(body);
   const speed = Math.hypot(body.vx, body.vy, body.vz);
   const angularSpeed = Math.hypot(body.wx, body.wy, body.wz);
 
@@ -518,9 +496,9 @@ export function sampleBodyMetric(
     case "angSpeed":
       return Math.hypot(body.wx, body.wy, body.wz);
     case "keLin":
-      return computeBodyInertiaAndKe(world, body).keLinJ;
+      return computeBodyInertiaAndKe(body).keLinJ;
     case "keRot":
-      return computeBodyInertiaAndKe(world, body).keRotJ;
+      return computeBodyInertiaAndKe(body).keRotJ;
     case "submersionFraction":
       if ((body.flags & HAS_BUOYANCY) !== 0 && world.waterPlane) {
         return body.submersion.fraction;

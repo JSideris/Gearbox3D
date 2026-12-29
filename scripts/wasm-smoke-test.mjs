@@ -3,27 +3,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import gearbox, {
 	Gearbox3DDebugRenderer,
-	BODY_INV_IX_OFFSET,
-	BODY_INV_IY_OFFSET,
-	BODY_INV_IZ_OFFSET,
 } from "../dist/js/gearbox.js";
 
 function computeTotalEnergy(world, g = 9.81) {
 	let total = 0;
-	const floats = world.bodyFloats;
 	world.iterateBodies((b) => {
 		if (b.type !== gearbox.bodyTypes.DYNAMIC_OBJECT || b.mass <= 0) return;
 		const m = b.mass;
 		const keLin = 0.5 * m * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz);
 		const pe = m * g * b.y;
-		const wLocal = b.worldDirectionToLocal({ x: b.wx, y: b.wy, z: b.wz });
-		const invIx = floats.get(b.index, BODY_INV_IX_OFFSET);
-		const invIy = floats.get(b.index, BODY_INV_IY_OFFSET);
-		const invIz = floats.get(b.index, BODY_INV_IZ_OFFSET);
-		const Ix = invIx > 1e-8 ? 1 / invIx : 0;
-		const Iy = invIy > 1e-8 ? 1 / invIy : 0;
-		const Iz = invIz > 1e-8 ? 1 / invIz : 0;
-		const keRot = 0.5 * (Ix * wLocal.x * wLocal.x + Iy * wLocal.y * wLocal.y + Iz * wLocal.z * wLocal.z);
+		const keRot = b.rotationalKineticEnergy;
 		total += keLin + keRot + pe;
 	});
 	return total;

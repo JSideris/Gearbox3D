@@ -1,8 +1,5 @@
 import { BUILD_METADATA } from "virtual:build-metadata";
 import {
-  BODY_INV_IX_OFFSET,
-  BODY_INV_IY_OFFSET,
-  BODY_INV_IZ_OFFSET,
   BODY_TYPES,
   SHAPES,
 } from "../../../typescript/src/constants.js";
@@ -536,18 +533,8 @@ class Gearbox3DAdapterWorld implements AdapterWorld {
     this.assertAlive();
     const b = this.world.getBodyById(id);
     if (!b) return null;
-    const floats = this.world.bodyFloats;
-    const invIx = floats.get(b.index, BODY_INV_IX_OFFSET);
-    const invIy = floats.get(b.index, BODY_INV_IY_OFFSET);
-    const invIz = floats.get(b.index, BODY_INV_IZ_OFFSET);
-    return {
-      mass: b.mass,
-      inertiaDiag: [
-        invIx > 1e-8 ? 1 / invIx : 0,
-        invIy > 1e-8 ? 1 / invIy : 0,
-        invIz > 1e-8 ? 1 / invIz : 0,
-      ],
-    };
+    const { xx, yy, zz } = b.localInertiaTensor;
+    return { mass: b.mass, inertiaDiag: [xx, yy, zz] };
   }
 
   raycast(
