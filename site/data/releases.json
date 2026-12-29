@@ -3,10 +3,28 @@
   "limitationsHref": "docs/?doc=limitations",
   "releases": [
     {
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "date": "2026-12-29",
+      "status": "Current Release",
+      "summary": "Track impacts by fixture, sweep convex shapes through the world and resume simulation from binary snapshots.",
+      "highlights": [
+        "Turn on continuous collision detection for individual fast-moving bodies.",
+        "Query the first hit along a translation and rotation with single or batched shape casts.",
+        "Read contact point impulses and closing speeds across substeps without enabling diagnostics.",
+        "Capture a world at a step boundary and restore it in place or branch into an independent simulation."
+      ],
+      "knownLimitations": [
+        "CCD uses a finite impact budget and requires at least one convex shape. Sensors still sample discrete overlaps.",
+        "Use snapshots from a trusted source and the same engine build. Reacquire body, fixture and joint references after restoring.",
+        "Multithreaded WASM requires cross-origin isolation. The default on GitHub Pages is single-threaded SIMD."
+      ]
+    },
+    {
       "version": "0.1.2",
       "tag": "v0.1.2",
       "date": "2026-12-15",
-      "status": "Current Release",
+      "status": "Previous Release",
       "summary": "Fixes unexpected rebounds and sideways impulses in sphere piles and other groups of touching bodies.",
       "highlights": [
         "Compute bounce speeds before applying cached impulses so a previous collision cannot trigger a second rebound.",

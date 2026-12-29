@@ -1,3 +1,4 @@
+import { testImpactReplay } from "./impact-replay-test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import gearbox, {
@@ -738,7 +739,9 @@ async function run() {
 	assert.equal(world.getShapeDescriptor(liveMeshH), undefined);
 	world.destroy();
 
-	console.log("Gearbox3D WASM smoke test (Phases A-E + Diagnostics) PASSED!");
+	testImpactReplay(gearbox);
+	await import("./snapshot-smoke.mjs");
+	console.log("Gearbox3D WASM smoke test including impact replay PASSED!");
 }
 
 run().catch((err) => {

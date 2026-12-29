@@ -16,6 +16,10 @@ benchmarks:
 api:
   - World.removeBody
   - World.removeJoint
+  - World.takeSnapshot
+  - World.restoreSnapshot
+  - World.createSnapshotBuffer
+  - World.writeSnapshot
   - World.clear
   - World.destroy
   - World.defragmentInternalIds
@@ -56,6 +60,33 @@ if (world.getBodyCount() !== 0) {
 }
 world.destroy();
 ```
+
+## World snapshots
+
+Save between steps, after callbacks finish. Physics snapshots include solver history needed for contact continuation. Keep gameplay data such as damage counters and player inputs separately. Restore **trusted snapshots from the same build**. Cross-version, cross-runtime and cross-threading-mode bitwise replay is unsupported.
+
+```ts exec
+import gearbox, { SHAPES } from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.createBody({ id: 42, shape: SHAPES.SPHERE, radius: 1, y: 5, density: 1 });
+const saved = world.takeSnapshot();
+const prediction = gearbox.createWorldFromSnapshot(saved);
+world.step();
+prediction.step();
+if (prediction.getBodyById(42)?.y !== world.getBodyById(42)?.y) {
+  throw new Error("Prediction diverged");
+}
+world.restoreSnapshot(saved);
+if (world.getBodyById(42)?.y !== 5) throw new Error("Restore failed");
+prediction.destroy();
+world.destroy();
+```
+
+`takeSnapshot()` returns an independent `Uint8Array`. For a rolling checkpoint, allocate `const buffer = world.createSnapshotBuffer()` once, call `world.writeSnapshot(buffer)` at each checkpoint, and pass the buffer to `world.restoreSnapshot(buffer)`. The next write can overwrite the bytes. Use separate buffers for distinct history entries. Metadata and native scratch storage can still allocate.
+
+Restoring replaces the body, fixture and joint wrappers. Reacquire them by ID and refresh all typed views. The destination keeps its own callbacks and reporting settings. Set these explicitly on a new prediction world. Copy transient impact data before restoring if the game needs it.
 
 ## Defaults & Units
 

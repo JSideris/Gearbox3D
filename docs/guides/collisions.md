@@ -20,6 +20,8 @@ benchmarks:
   - id: friction-ramp
     label: Friction Ramp
 api:
+  - Body.setCCDEnabled
+  - World.setMaxCCDSubSteps
   - World.setHasKrb
   - World.setSpeculativeMargin
   - World.setVelocityIterations
@@ -31,6 +33,35 @@ api:
 # Collisions, Filtering & 3D KRB
 
 Gearbox3D resolves solid contacts as **hard unilateral constraints** with up to **4 persistent manifold points** per fixture pair, warm-started across steps via `ContactID` feature matching, and paired with **2-axis coupled Coulomb friction** (`sFriction`, `kFriction`) and **3D Kinematic Restitution Balancing (KRB)**.
+
+## Continuous collision detection
+
+At 300 m/s a projectile travels 5 m in a 60 Hz tick. If both sampled poses miss a thin wall, discrete collision detection can miss the wall entirely. Add `ccd: true` to the body options or toggle `body.setCCDEnabled(true)` at runtime. Check the setting with `body.getCCDEnabled()`.
+
+```ts exec
+import gearbox, { BODY_TYPES, SHAPES } from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.setTimeStep(1 / 60);
+world.setGravity(0, 0, 0);
+world.setMaxCCDSubSteps(4);
+world.createBody({
+  shape: SHAPES.BOX, type: BODY_TYPES.FIXED_OBJECT,
+  width: 0.1, height: 4, depth: 4, restitution: 0,
+});
+const ball = world.createBody({
+  shape: SHAPES.SPHERE, radius: 0.2, x: -2.5, vx: 300,
+  density: 1, restitution: 0, ccd: true,
+});
+world.step();
+if (ball.x >= 0) throw new Error("Projectile crossed the wall");
+world.destroy();
+```
+
+The sweep accounts for translation and rotation. At least one fixture must be convex. Against concave scenery, keep triangle meshes and heightfields on fixed bodies. Sensor overlaps still use discrete sampling.
+
+The world budget defaults to four CCD splits per velocity substep. Inspect it with `world.getMaxCCDSubSteps()`. After the budget runs out, the whole world stops position integration at the next impact for the remainder of that velocity substep. CCD checks each enabled fixture against all fixtures, then rejects disjoint bounds. Rechecking motion after the solver can change joint timing. Start with CCD on fast bodies and measure your scene before raising the budget.
 
 ## Collision Filtering (`categoryBits` & `maskBits`)
 
@@ -94,7 +125,7 @@ world.destroy();
 
 - `sFriction = 0.5`, `kFriction = 0.4` (dimensionless Coulomb coefficients, combined geometrically `sqrt(muA * muB)`).
 - `restitution = 0.0` (dimensionless `[0, 1]`, combined via `max(eA, eB)`).
-- `speculativeMargin = 0.02` m (`world.setSpeculativeMargin(m)`).
+- `speculativeMargin = 0.01` m (`world.setSpeculativeMargin(m)`).
 - `hasKrb = true` (`world.setHasKrb(bool)`).
 - `categoryBits = 0x0001`, `maskBits = 0xFFFF`.
 

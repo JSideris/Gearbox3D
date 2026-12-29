@@ -32,7 +32,7 @@ When a 3D physics scene behaves unexpectedly, use Gearbox3D's opt-in read-only d
 
 | Symptom | Root Cause | Fix |
 | --- | --- | --- |
-| Fast thin body tunnels through a wall | Displacement `v * dt` exceeds thickness + `speculativeMargin` | Raise `world.setVelocitySubSteps(2)` (or `4`), thicken static walls (`>= 0.25 m`), or adjust `world.setSpeculativeMargin(0.03)` |
+| Fast thin body tunnels through a wall | Displacement `v * dt` exceeds thickness + `speculativeMargin` | Enable `body.setCCDEnabled(true)` for fast solid bodies. For sensors, test the path with `world.shapeCast()` or use smaller timesteps. |
 | Stack squishes or jitters under heavy top load | Large mass ratio (`> 10:1`) under default iterations | Increase `world.setVelocityIterations(12)` and `world.setPositionIterations(4)`, or moderate mass ratios |
 | `TypeError: Cannot perform ... on a detached ArrayBuffer` | Raw `Float32Array` cached across WASM heap growth | Read via `world.bodyFloats` / `Body` getters or call `world.ensureViews()` before accessing `.data` |
 | Ballistic launch in water | Using default `density: 1` in `1000 kg/m³` water | Set realistic SI densities (`300–800 kg/m³` for hulls) |

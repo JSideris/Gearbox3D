@@ -49,7 +49,7 @@ Changing `world.setGravity()`, `world.setTimeStep()`, or `world.setSpeculativeMa
 ## Common Mistakes
 
 - **Modeling in pixels or centimeters (100× too large):** A 100-unit crate under `-9.81` gravity looks like it falls in slow motion, and penetration slop (`~0.005 m`) becomes invisible while velocity caps distort motion. Convert art assets to meters at import time.
-- **Using millimeters (0.001 m dynamic boxes):** Slop and speculative margin (`0.02 m`) will dwarf the geometry.
+- **Using millimeters (0.001 m dynamic boxes):** Slop and speculative margin (`0.01 m`) will dwarf the geometry.
 - **Extreme mass ratios (e.g., 10,000 kg boulder atop a 1 kg crate):** Increases PGS iteration requirements; use higher `velocityIterations` / `velocitySubSteps` or keep stacked mass ratios modest.
 
 ## Performance Implications

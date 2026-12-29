@@ -25,9 +25,9 @@ api:
 
 Gearbox3D prioritizes predictable real-time WebAssembly performance and physical transparency. Knowing its explicit design boundaries up front avoids surprises in production:
 
-1. **Speculative contact margin instead of swept CCD/TOI:**
-   - Gearbox3D generates speculative contact constraints within `speculativeMargin` (default `0.02` m) rather than computing continuous swept time-of-impact (TOI) sub-stepping.
-   - **Workaround:** For very fast or thin projectiles, combine `world.setVelocitySubSteps(2..4)` with `world.raycast()` along the displacement vector `v * dt`.
+1. **Bounded continuous collision detection**
+   - Use [CCD](collisions.md#continuous-collision-detection) on fast physical bodies. The default discrete path uses a speculative margin of 0.01 m. Sweeps need at least one convex fixture.
+   - Sensors still test discrete overlaps. Use a [shape cast](queries.md#shape-casts) to check a path through triggers. The query treats targets as stationary.
 2. **Fixed SoA buffer capacity (`MAX_BODIES = 10,000`, `MAX_FIXTURES = 10,000`):**
    - Each `World` pre-allocates contiguous SoA buffers sized for up to `10,000` live bodies and `10,000` live fixtures so hot SIMD loops never reallocate mid-step.
    - **Workaround:** Pool or despawn off-screen debris via `world.removeBody()`, or partition independent zones into separate worlds.
@@ -44,7 +44,7 @@ Gearbox3D prioritizes predictable real-time WebAssembly performance and physical
 ## Defaults & Units
 
 - `MAX_BODIES = 10000`, `MAX_FIXTURES = 10000`.
-- `speculativeMargin = 0.02` m, `velocitySubSteps = 1`.
+- `speculativeMargin = 0.01` m, `velocitySubSteps = 1`.
 - Water plane normal defaults to `(0, 1, 0)` with density `1000` kg/m³.
 
 ## View Lifetimes & Lifecycle
@@ -58,7 +58,7 @@ Gearbox3D prioritizes predictable real-time WebAssembly performance and physical
 
 ## Performance Implications
 
-Every one of these boundaries is an intentional trade-off that keeps `world.step()` inside a single-pass, fixed-iteration, SIMD-aligned WebAssembly pipeline with zero runtime heap churn.
+CCD adds work for candidate sweeps and repeated impacts. Contact buffers can grow at peak load. Profile representative scenes with the same settings and threading mode as the game.
 
 ## Checking World Capacity Limits in Code
 

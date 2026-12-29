@@ -64,7 +64,7 @@ Engine Phases 0 through 4 are **Implemented & Verified** across native C++ GTest
 
 See [Current Limitations](guides/limitations.md) for full details and workarounds:
 
-1. **Speculative contact margin instead of swept CCD/TOI:** Fast thin projectiles can tunnel if displacement per substep exceeds body thickness plus `speculativeMargin`.
+1. **Bounded CCD** is opt-in per body. Discrete contacts can miss thin obstacles, and swept sensor overlaps are outside the CCD pass.
 2. **Fixed SoA capacity (`MAX_BODIES = 10,000`, `MAX_FIXTURES = 10,000`):** Dense pre-allocated buffers avoid runtime reallocation inside hot loops but cap active counts per world.
 3. **Flat-plane water surface:** `world.setWater()` models a single arbitrary 3D plane (`surfacePoint`, `normal`, `density`, `velocity`) rather than dynamic heightfield waves.
 4. **COOP/COEP requirement for MT pthreads:** `mode: "mt"` requires `crossOriginIsolated` + `SharedArrayBuffer`; static hosts without those headers automatically use ST mode under `mode: "auto"`.

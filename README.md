@@ -8,6 +8,16 @@ Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.m
 
 > **Status:** Engine Phases 0–4 and the interactive website are implemented and verified across native C++ GTest (MT & ST), Jest TypeScript unit suites, real-WASM smoke tests, cross-engine benchmarks, and headless/Playwright site checks. Analytical + GJK/EPA + face-clipping narrowphase, 4-point persistent manifolds, 2-axis Coulomb friction, interleaved PGS solving, 3D Kinematic Restitution Balancing (KRB) with `world.setHasKrb()` ablation, DFS islands & sleep/wake propagation, 4-wide Highway SIMD with scalar diagnostic parity, Emscripten ST/MT WASM builds, `ShapePool` (`ConvexHull`, `TriangleMesh`, `Heightfield`), all 6 joint types (`Hinge`, `BallSocket`, `Distance`, `Spring`, `Slider`, `Gear`), 3D buoyancy & aerodynamics, `ForceField`s, zero-copy BVH & batched spatial queries, opt-in read-only diagnostics, and `Gearbox3DDebugRenderer` are live and tested.
 
+## Upgrading from 0.1.x
+
+Rebuild the TypeScript and WASM outputs together. Existing worlds keep discrete stepping by default.
+
+- For high-speed objects, [enable swept CCD](docs/guides/collisions.md#continuous-collision-detection) or [cast a convex shape](docs/guides/queries.md#shape-casts) before moving.
+- For damage and load measurements, [enable contact reporting](docs/guides/events.md#contact-reporting). The collision-start impulse now includes all velocity substeps for the fixture pair. Recheck thresholds previously tuned to a single substep.
+- For rewind and prediction, [save or clone a world](docs/guides/lifecycle.md#world-snapshots) between steps. Keep application state alongside each physics snapshot.
+
+After `npm run build`, open [Impact replay](examples/impact-replay.html) in a browser. Compare discrete and swept impacts at 300 m/s, switch to the aircraft and rewind to the saved approach.
+
 ## Design Goals
 
 1. **Instant familiarity for Gearbox2D developers** — Same `gearbox.init()`, `createWorld()`, `createBody()`, `createFixture()`, zero-copy `BufferView`/`RowView`, ID defragmentation, event callbacks, spatial queries, and fluid/aero ergonomics.

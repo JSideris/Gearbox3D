@@ -49,6 +49,7 @@ Gearbox3D executes a single-pass Sequential Impulse / Projected Gauss-Seidel (PG
      - **SIMD position integration (`_integratePositionsSIMD`):** 4-wide Highway SIMD linear translation + quaternion integration/normalization + world inverse inertia tensor refresh (`R I_local⁻¹ Rᵀ`).
      - Position iterations (`positionIterations`, default 3): non-linear Baumgarte/position correction scaled by `krbPositionScale`.
      - Sleep evaluation & event emission.
+   - With [CCD](guides/collisions.md#continuous-collision-detection) enabled, a velocity substep can include several impacts. External inputs are integrated once. Contact reports retain samples across solves.
 3. **Contact management:** Diff `currentPairs` vs `prevPairs` to emit `COLLISION_START` and `COLLISION_END` events into `eventData`.
 
 ## 3D Kinematic Restitution Balancing (KRB)
@@ -69,7 +70,7 @@ Gearbox3D reserves first-class hooks in the step loop and TS API for both water 
 
 - `dt = 1 / 60` s, `gravity = (0, -9.81, 0)` m/s²
 - `velocityIterations = 8`, `positionIterations = 3`, `velocitySubSteps = 1`
-- `hasKrb = true`, `speculativeMargin = 0.02` m
+- `hasKrb = true`, `speculativeMargin = 0.01` m
 
 ## View Lifetimes & Lifecycle
 

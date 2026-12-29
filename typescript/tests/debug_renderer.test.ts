@@ -316,6 +316,8 @@ function createMockWorld() {
         sleep: () => {},
         wakeUp: () => {},
         forceWakeUp: () => {},
+        getCCDEnabled: () => false,
+        setCCDEnabled: () => {},
         canSleep: true,
         sleepTimeRequired: 1,
         getX: () => bodyFloats[C.BODY_X_OFFSET * C.MAX_BODIES + idx],

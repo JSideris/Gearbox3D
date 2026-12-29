@@ -17,6 +17,9 @@ api:
   - World.queryAABB
   - World.queryRadius
   - World.queryRadiusBatch
+  - World.shapeCast
+  - World.shapeCastBatch
+  - World.shapeCastBatchRaw
   - World.raycast
   - QUERY_FLAGS
 ---
@@ -24,6 +27,33 @@ api:
 # Spatial Queries & Raycasts
 
 Gearbox3D queries the same 3D dynamic BVH used by broadphase, backed by **zero-copy reusable typed views** (`world.queryHits`, `world.rayHits`, `world.batchOffsets`) so AI perception, explosions, and mouse picking run without C++ -> JS array marshaling overhead.
+
+## Shape casts
+
+Sweep a point, sphere, capsule, cylinder, box or convex hull through stationary geometry. Supply the hull's `shapeHandle` for a pooled hull. The query leaves the simulation untouched and returns the first hit or `null`.
+
+```ts exec
+import gearbox, { BODY_TYPES, SHAPES } from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.createBody({
+  type: BODY_TYPES.FIXED_OBJECT, shape: SHAPES.BOX,
+  width: 0.1, height: 4, depth: 4,
+});
+const hit = world.shapeCast({
+  shape: SHAPES.SPHERE, radius: 0.2,
+  position: { x: -2.5, y: 0, z: 0 },
+  translation: { x: 5, y: 0, z: 0 },
+  skipSensors: true,
+});
+if (!hit || Math.abs(hit.fraction - 0.45) > 0.0001) throw new Error("Unexpected hit");
+world.destroy();
+```
+
+Use `rotation` for the starting quaternion and `angularDelta` for world angular velocity multiplied by duration. Set `maxFraction` between 0 and 1 to shorten the path. Supply `exclude: body` to skip the source body. The result includes body and fixture wrappers and IDs, a point and a normal facing from the target toward the cast shape. Initial overlaps return fraction zero with a fallback normal. A stalled or iteration-limited sweep can report a conservative early hit.
+
+`world.shapeCastBatch(queries, { mask, skipSensors })` returns one result per query. For reusable output, `world.shapeCastBatchRaw(queries, options)` returns the number of hits. Read rows in `[batchOffsets[i], batchOffsets[i + 1])`. Each hit uses two `queryHits` entries (internal fixture and body IDs) and seven `rayHits` floats (fraction, point XYZ, normal XYZ). Consume these views before another query or WASM heap growth.
 
 ## AABB, Radius, Batched Radius & Raycast Queries
 

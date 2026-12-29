@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impact replay · Gearbox3D</title>
+<style>
+  * { box-sizing: border-box }
+  body { max-width: 880px; margin: 7vh auto; padding: 0 20px; color: #e4ecec; background: #10191c; font: 16px/1.5 system-ui, sans-serif }
+  header, nav, dl { display: flex; flex-wrap: wrap; align-items: center; gap: 14px }
+  header { justify-content: space-between }
+  h1 { font-size: clamp(25px, 5vw, 42px); font-weight: 520; margin: 0 }
+  p, label, dt { color: #aebcc0 }
+  button, select { background: #223337; color: inherit; border: 1px solid #547075; padding: 8px 14px; border-radius: 6px; font: inherit; cursor: pointer }
+  button:disabled { opacity: .5 }
+  #step { background: #99f0d2; color: #112e26; font-weight: 650 }
+  input { accent-color: #99f0d2 }
+  svg { display: block; width: 100%; background: #172326; border-radius: 10px; margin: 20px 0 }
+  dl { justify-content: space-between }
+  dd { font: 20px/1.6 monospace; margin: 0 }
+</style>
+<header><h1>Impact replay</h1><span>300 m/s · 60 Hz · 5 m per tick</span></header>
+<p>Run one tick. Rewind, switch CCD off and repeat to see the difference. The dashed line shows the path of the cast shape up to first contact.</p>
+<nav>
+  <select id="scene" aria-label="Test body"><option>Projectile</option><option>Aircraft</option></select>
+  <label><input type="checkbox" id="ccd" checked> Swept CCD</label>
+  <button id="step" disabled>Run one tick</button>
+  <button id="rewind" disabled>Rewind</button>
+</nav>
+<svg viewBox="-400 -205 800 410" role="img" aria-label="Top view of a moving body approaching a thin wall">
+  <defs><pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
+    <path d="M50 0H0V50" fill="none" stroke="#314247"/>
+  </pattern></defs>
+  <rect x="-400" y="-205" width="800" height="410" fill="url(#grid)"/>
+  <g transform="scale(100 -100)">
+    <rect id="wall" fill="#f7ac64" x="-.05" width=".1"/>
+    <path id="path" stroke="#d4e3e7" stroke-width=".025" stroke-dasharray=".07 .08"/>
+    <g id="moving" fill="#99f0d2">
+      <circle id="sphere" r=".2"/>
+      <g id="aircraft">
+        <rect x="-.85" y="-.16" width="1.7" height=".32" rx=".15"/>
+        <rect id="wing" x="-.13" y="-1.15" width=".26" height="2.3" rx=".04"/>
+        <path d="M-.8 -.4H-.7L-.55 0L-.7 .4H-.8Z"/>
+      </g>
+    </g>
+  </g>
+</svg>
+<dl>
+  <div><dt>Cast time</dt><dd id="time">—</dd></div>
+  <div><dt>Body X</dt><dd id="position">—</dd></div>
+  <div><dt>Hit fixture</dt><dd id="part">—</dd></div>
+  <div><dt>Normal impulse</dt><dd id="impulse">—</dd></div>
+</dl>
+<p id="status" aria-live="polite">Loading the standalone engine…</p>
+<script src="../dist/standalone/gearbox3d.js"></script>
+<script type="module">
+  const el = id => document.getElementById(id);
+  const engine = window.gearbox3d;
+  if (!engine) el("status").textContent = "Build the standalone bundle with npm run build first.";
+  await engine.init({ mode: "st" });
+  const w = engine.createWorld();
+  const { SPHERE, BOX } = engine.shapes;
+  let saved;
+  function reset() {
+    w.clear();
+    w.setContactReportingEnabled(true);
+    w.setGravity(0, 0, 0);
+    w.setTimeStep(1 / 60);
+    const aircraft = el("scene").selectedIndex === 1;
+    const y = aircraft ? .8 : 0;
+    const height = aircraft ? .3 : 3;
+    const shape = aircraft ? { shape: BOX, width: .26, height: 2.3, depth: .1 } : { shape: SPHERE, radius: .2 };
+    w.createBody({
+      id: 1, type: engine.bodyTypes.FIXED_OBJECT, shape: BOX, fixtureId: 10,
+      width: .1, height, depth: 2, y, restitution: 0,
+    });
+    const fixtures = [{ id: 20, ...shape, density: 10, restitution: 0 }];
+    if (aircraft) fixtures.push({
+      id: 21, shape: BOX, width: 1.7, height: .32, depth: .3, density: 10, restitution: 0,
+    });
+    const body = w.createBody({ id: 2, x: -2.5, vx: 300, fixtures });
+    const hit = w.shapeCast({
+      ...shape, exclude: body, position: { x: -2.5, y: 0, z: 0 },
+      translation: { x: 5, y: 0, z: 0 },
+    });
+    el("time").textContent = hit ? (1000 * hit.fraction / 60).toFixed(2) + " ms" : "Miss";
+    el("sphere").style.display = aircraft ? "none" : "";
+    el("aircraft").style.display = aircraft ? "" : "none";
+    el("wall").setAttribute("y", y - height / 2);
+    el("wall").setAttribute("height", height);
+    el("path").setAttribute("d", "M-2.5 " + y + "h" + (hit?.fraction ?? 1) * 5);
+    saved = w.takeSnapshot();
+    render(false);
+  }
+  function render(stepped) {
+    const b = w.getBodyById(2);
+    const angle = 360 * Math.atan2(b.qz, b.qw) / Math.PI;
+    el("moving").setAttribute("transform", "translate(" + b.x + " " + b.y + ") rotate(" + angle + ")");
+    el("position").textContent = b.x.toFixed(3) + " m";
+    let total = 0;
+    let part = "—";
+    for (const sample of b.getContacts()) {
+      if (sample.normalImpulse <= 0) continue;
+      total += sample.normalImpulse;
+      const id = sample.fixtureIdA === 10 ? sample.fixtureIdB : sample.fixtureIdA;
+      part = id === 21 ? "Fuselage" : el("scene").selectedIndex === 1 ? "Wing" : "Sphere";
+    }
+    el("wing").setAttribute("fill", part === "Wing" ? "#ff7970" : "#99f0d2");
+    el("part").textContent = part;
+    el("impulse").textContent = total.toFixed(2) + " N·s";
+    el("status").textContent = !stepped ? "Saved approach. Each grid square is 0.5 m." :
+      total > 0 ? "Contact recorded. The aircraft marks a struck wing in red." : "No impact reported during this tick.";
+    el("step").disabled = stepped;
+    el("ccd").disabled = stepped;
+    el("rewind").disabled = !stepped;
+  }
+  el("scene").onchange = reset;
+  el("step").onclick = () => {
+    w.getBodyById(2).setCCDEnabled(el("ccd").checked);
+    w.step();
+    render(true);
+  };
+  el("rewind").onclick = () => {
+    w.restoreSnapshot(saved);
+    render(false);
+  };
+  reset();
+</script>
+</html>
