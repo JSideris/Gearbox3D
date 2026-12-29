@@ -232,6 +232,8 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         // Spatial Queries
         .function("queryAABB", &World::queryAABB)
         .function("queryRadius", &World::queryRadius)
+        .function("reserveShapeCastBatch", &World::reserveShapeCastBatch)
+        .function("shapeCastBatch", &World::shapeCastBatch)
         .function("raycast", &World::raycast)
         .function("reserveQueryBatch", &World::reserveQueryBatch)
         .function("queryRadiusBatch", &World::queryRadiusBatch)

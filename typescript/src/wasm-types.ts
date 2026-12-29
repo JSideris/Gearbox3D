@@ -264,6 +264,8 @@ export interface CppWorld {
     mask: number,
     flags: number,
   ): number;
+  reserveShapeCastBatch(count: number): void;
+  shapeCastBatch(count: number, mask: number, flags: number): number;
   raycast(
     x1: number,
     y1: number,

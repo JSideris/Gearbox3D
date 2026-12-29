@@ -283,6 +283,8 @@ public:
     int queryAABB(float minX, float minY, float minZ, float maxX, float maxY, float maxZ,
                   uint32_t mask, int flags);
     int queryRadius(float x, float y, float z, float radius, uint32_t mask, int flags);
+    void reserveShapeCastBatch(int count);
+    int shapeCastBatch(int count, uint32_t mask, int flags);
     int raycast(float x1, float y1, float z1, float x2, float y2, float z2,
                 uint32_t mask, int flags, int excludeBodyId);
     void reserveQueryBatch(int count);

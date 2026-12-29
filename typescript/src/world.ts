@@ -11,6 +11,7 @@ import {
   MAX_BODIES,
   MAX_FIXTURES,
   QUERY_FLAGS,
+  SHAPES,
 } from "./constants.js";
 import { BufferView } from "./BufferAccessor.js";
 import { Contact, ContactStream } from "./Contact.js";
@@ -38,6 +39,8 @@ import type {
   QueryOptions,
   RaycastHit,
   RaycastOptions,
+  ShapeCastHit,
+  ShapeCastQuery,
 } from "./types.js";
 import type { CppWorld } from "./wasm-types.js";
 import { JS_OVERHEAD, estimateMapMemory } from "./MemoryEstimator.js";
@@ -1036,6 +1039,96 @@ export class World {
       out[i] = bodies;
     }
     return out;
+  }
+
+  /** Earliest hit, including initial overlap at fraction zero. */
+  shapeCast(
+    query: ShapeCastQuery & QueryOptions,
+  ): ShapeCastHit<Body, Fixture> | null {
+    return this.shapeCastBatch([query], query)[0];
+  }
+
+  shapeCastBatch(
+    queries: readonly ShapeCastQuery[],
+    opts?: QueryOptions,
+  ): (ShapeCastHit<Body, Fixture> | null)[] {
+    this.shapeCastBatchRaw(queries, opts);
+    return queries.map((_, i) => {
+      const index = this._batchOffsets[i];
+      if (index === this._batchOffsets[i + 1]) return null;
+      const fixture = this.fixturesByInternalId[this._qHits[2 * index]];
+      const body = this.bodiesByInternalId[this._qHits[2 * index + 1]];
+      if (!fixture || !body) return null;
+      const k = index * 7;
+      const r = this._rayHits;
+      return {
+        body,
+        fixture,
+        bodyId: body.id ?? body.internalId,
+        fixtureId: fixture.id ?? fixture.internalId,
+        fraction: r[k],
+        point: { x: r[k + 1], y: r[k + 2], z: r[k + 3] },
+        normal: { x: r[k + 4], y: r[k + 5], z: r[k + 6] },
+      };
+    });
+  }
+
+  /**
+   * Writes closest hits to queryHits (internal fixture/body pairs), rayHits
+   * (fraction, point xyz, normal xyz), and batchOffsets. Consume these WASM
+   * views before the next query or heap growth. Returns the total hit count.
+   */
+  shapeCastBatchRaw(
+    queries: readonly ShapeCastQuery[],
+    opts?: QueryOptions,
+  ): number {
+    this.world.reserveShapeCastBatch(queries.length);
+    this.syncQueryViews();
+    const r = this._batchInput;
+    for (let i = 0; i < queries.length; ++i) {
+      const q = queries[i];
+      if (
+        !Number.isInteger(q.shape) ||
+        q.shape < SHAPES.POINT ||
+        q.shape > SHAPES.CONVEX_HULL ||
+        q.shape === SHAPES.PLANE
+      ) {
+        throw new RangeError("Shape casts require a convex shape");
+      }
+      if (q.shape === SHAPES.CONVEX_HULL && !Number.isInteger(q.shapeHandle)) {
+        throw new RangeError("Convex hull casts require a shapeHandle");
+      }
+      const k = i * 20;
+      r[k] = q.shape;
+      r[k + 1] =
+        q.shape === SHAPES.CONVEX_HULL ? q.shapeHandle! : (q.radius ?? 0.5);
+      r[k + 2] = q.halfHeight ?? (q.height ?? 1) / 2;
+      r[k + 3] = q.hx ?? (q.width ?? 1) / 2;
+      r[k + 4] = q.hy ?? (q.height ?? 1) / 2;
+      r[k + 5] = q.hz ?? (q.depth ?? 1) / 2;
+      r[k + 6] = q.position.x;
+      r[k + 7] = q.position.y;
+      r[k + 8] = q.position.z;
+      r[k + 9] = q.rotation?.x ?? 0;
+      r[k + 10] = q.rotation?.y ?? 0;
+      r[k + 11] = q.rotation?.z ?? 0;
+      r[k + 12] = q.rotation?.w ?? 1;
+      r[k + 13] = q.translation.x;
+      r[k + 14] = q.translation.y;
+      r[k + 15] = q.translation.z;
+      r[k + 16] = q.angularDelta?.x ?? 0;
+      r[k + 17] = q.angularDelta?.y ?? 0;
+      r[k + 18] = q.angularDelta?.z ?? 0;
+      r[k + 19] = q.maxFraction ?? 1;
+      this._batchExclude[i] = q.exclude?.internalId ?? -1;
+    }
+    const count = this.world.shapeCastBatch(
+      queries.length,
+      (opts?.mask ?? 0xffffffff) >>> 0,
+      World.queryFlags(opts, false),
+    );
+    this.syncQueryViews();
+    return count;
   }
 
   raycast(

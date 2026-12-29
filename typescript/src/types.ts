@@ -136,6 +136,40 @@ export interface QueryOptions {
   skipSensors?: boolean;
 }
 
+/** A convex shape swept through the world's current (stationary) geometry. */
+export interface ShapeCastQuery extends Pick<
+  FixtureOptions,
+  | "shape"
+  | "radius"
+  | "halfHeight"
+  | "hx"
+  | "hy"
+  | "hz"
+  | "width"
+  | "height"
+  | "depth"
+  | "shapeHandle"
+> {
+  position: Vec3Like;
+  rotation?: QuatLike;
+  translation: Vec3Like;
+  /** World angular velocity times duration, matching the engine's quaternion integrator. */
+  angularDelta?: Vec3Like;
+  maxFraction?: number;
+  exclude?: { internalId: number } | null;
+}
+
+export interface ShapeCastHit<B = unknown, F = unknown> {
+  body: B;
+  fixture: F;
+  bodyId: number;
+  fixtureId: number;
+  fraction: number;
+  point: Vec3Like;
+  /** Points away from the hit fixture. Initial overlap normals may be arbitrary. */
+  normal: Vec3Like;
+}
+
 export interface RaycastOptions extends QueryOptions {
   exclude?: { internalId: number } | null;
   uniqueBodies?: boolean;
