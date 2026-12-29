@@ -72,7 +72,63 @@ export abstract class BaseJoint {
   }
 }
 
-export class HingeJoint extends BaseJoint {
+export interface HingeServoOptions {
+  targetAngle: number;
+  maxSpeed: number;
+  maxTorque: number;
+  enabled?: boolean;
+}
+
+export interface SliderServoOptions {
+  targetTranslation: number;
+  maxSpeed: number;
+  maxForce: number;
+  enabled?: boolean;
+}
+
+abstract class MotorJoint extends BaseJoint {
+  protected configureServo(
+    target: number,
+    maxSpeed: number,
+    maxEffort: number,
+    enabled = true,
+  ) {
+    if (
+      ![target, maxSpeed, maxEffort].every((x) =>
+        Number.isFinite(x) && Number.isFinite(Math.fround(x)),
+      ) ||
+      maxSpeed < 0 ||
+      maxEffort < 0
+    ) {
+      throw new RangeError(
+        "Servo inputs must be finite with nonnegative speed and effort limits",
+      );
+    }
+    this.cppJoint?.setServo(target, maxSpeed, maxEffort, enabled);
+  }
+
+  /** Signed mechanical work in joules over the last world step. */
+  getMotorWork(): number {
+    return this.cppJoint?.getMotorWork() ?? 0;
+  }
+
+  /** True when the last solve reached full effort at rest with a nonzero speed request. */
+  isMotorStalled(): boolean {
+    return this.cppJoint?.isMotorStalled() ?? false;
+  }
+}
+
+export class HingeJoint extends MotorJoint {
+  /** Seek an unwrapped angle (rad), at most maxSpeed rad/s and maxTorque N·m. */
+  setServo(options: HingeServoOptions) {
+    this.configureServo(
+      options.targetAngle,
+      options.maxSpeed,
+      options.maxTorque,
+      options.enabled,
+    );
+  }
+
   limitEnabled = false;
   lowerLimit = 0;
   upperLimit = 0;
@@ -218,7 +274,17 @@ export class SpringJoint extends BaseJoint {
   }
 }
 
-export class SliderJoint extends BaseJoint {
+export class SliderJoint extends MotorJoint {
+  /** Seek a translation (m), at most maxSpeed m/s and maxForce N. */
+  setServo(options: SliderServoOptions) {
+    this.configureServo(
+      options.targetTranslation,
+      options.maxSpeed,
+      options.maxForce,
+      options.enabled,
+    );
+  }
+
   limitEnabled = false;
   lowerLimit = 0;
   upperLimit = 0;

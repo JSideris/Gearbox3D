@@ -3,8 +3,8 @@ id: joints
 title: Joints & Constraints
 section: Contacts, Constraints & Forces
 order: 13
-summary: Seven 3D joint types (Fixed, Hinge, BallSocket, Distance, Spring, Slider, Gear) with limits, motors, unwrapped angle tracking, reaction readouts, and interleaved PGS solving.
-tags: [joints, fixed, weld, hinge, ball-socket, distance, spring, slider, gear, limits, motors]
+summary: Seven 3D joint types (Fixed, Hinge, BallSocket, Distance, Spring, Slider, Gear) with limits, motors, position servos, unwrapped angle tracking, reaction readouts, and interleaved PGS solving.
+tags: [joints, fixed, weld, hinge, ball-socket, distance, spring, slider, gear, limits, motors, servos]
 examples:
   - id: joints-showcase
     label: Joints & Mechanisms
@@ -79,6 +79,40 @@ The support applies 20 N upward at an arm of −2 m from the payload center. Its
 payload center eliminates the bending couple. Removing the joint adds no
 separation impulse. Run `node examples/fixed-mount.mjs` after building to
 replay this break decision from a checkpoint.
+
+## Position servos and actuator work
+
+Use `setServo` to drive an existing hinge or slider to a position. Targets use
+the same coordinates as `getJointAngle()` (unwrapped radians) and
+`getJointTranslation()` (meters). The following commands persist across steps.
+
+```ts
+hinge.setServo({ targetAngle: Math.PI / 4, maxSpeed: 1, maxTorque: 4 });
+slider.setServo({ targetTranslation: 0.4, maxSpeed: 1, maxForce: 4 });
+world.step();
+const joules = slider.getMotorWork();
+const jammed = slider.isMotorStalled();
+```
+
+The servo limits the requested speed (rad/s or m/s) and slows down near
+the target using the available torque (N·m) or force (N). External loads can
+push the mechanism faster or prevent it from reaching the target. Joint
+limits still apply. A zero speed commands a brake. Set `enabled: false` or
+zero effort to cut power and let the mechanism coast. Call `setMotor` to
+return to velocity control.
+
+Both modes report signed mechanical work over the last world step. Each
+solver segment contributes its net motor impulse times the mean of its
+starting and ending relative speeds along the drive axis. Positive work
+delivers energy and negative work absorbs it. Divide by the step duration
+for average mechanical power. Electrical consumption and regeneration
+efficiency are game decisions. A stalled drive can exert full effort while
+doing zero work. `isMotorStalled()` indicates that the final solve reached
+the effort cap with a nonzero speed request and effectively zero motion.
+
+Snapshots preserve the command and last readings. Reacquire joints by ID
+after restore. Run `node examples/servo.mjs` after building to exercise a
+flap and a landing leg with a movable stop.
 
 ## Motorized Hinge + Unwrapped Gear Train + Soft Spring
 

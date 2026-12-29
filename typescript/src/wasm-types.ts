@@ -59,6 +59,14 @@ export interface CppJoint {
   getLocalAnchorB(): Vec3Like;
   setLimits(lower: number, upper: number, enabled: boolean): void;
   setMotor(speed: number, maxEffort: number, enabled: boolean): void;
+  setServo(
+    target: number,
+    maxSpeed: number,
+    maxEffort: number,
+    enabled: boolean,
+  ): void;
+  getMotorWork(): number;
+  isMotorStalled(): boolean;
   getJointAngle(): number;
   getJointTranslation(): number;
 }

@@ -104,6 +104,9 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("getLocalAnchorB", &Joint::getLocalAnchorB)
         .function("setLimits", &Joint::setLimits)
         .function("setMotor", &Joint::setMotor)
+        .function("setServo", &Joint::setServo)
+        .function("getMotorWork", &Joint::getMotorWork)
+        .function("isMotorStalled", &Joint::isMotorStalled)
         .function("getJointAngle", &Joint::getJointAngle)
         .function("getJointTranslation", &Joint::getJointTranslation);
 

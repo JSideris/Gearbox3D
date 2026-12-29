@@ -162,9 +162,9 @@ const SYMBOL_ENRICHMENT = {
   },
   HingeJoint: {
     summary:
-      "1-DOF revolute joint constraining relative rotation around a local axis, with unwrapped multi-turn getJointAngle(), angular limits, and torque-limited motor.",
+      "1-DOF revolute joint constraining relative rotation around a local axis, with unwrapped multi-turn getJointAngle(), angular limits, torque-limited velocity or position control, and signed motor work.",
     defaults: "limitEnabled = false, motor disabled",
-    units: "angle in rad, motorSpeed in rad/s, maxMotorTorque in N*m",
+    units: "angle in rad, motorSpeed in rad/s, maxMotorTorque in N*m, motor work in J",
     relatedGuides: ["joints"],
     relatedScenarios: ["multi-turn-gears", "anisotropic-hinge-axis", "marble-machine"],
     relatedBenchmarks: ["spring-lattice"],
@@ -201,8 +201,8 @@ const SYMBOL_ENRICHMENT = {
   },
   SliderJoint: {
     summary:
-      "1-DOF prismatic joint restricting relative motion to translation along a local axis with optional travel limits and linear motor.",
-    units: "translation in m, motorSpeed in m/s, maxMotorForce in N",
+      "1-DOF prismatic joint restricting relative motion to translation along a local axis with optional travel limits, force-limited velocity or position control, and signed motor work.",
+    units: "translation in m, motorSpeed in m/s, maxMotorForce in N, motor work in J",
     relatedGuides: ["joints"],
     relatedScenarios: ["gear-rack-and-pinion", "marble-machine"],
     relatedBenchmarks: ["spring-lattice"],
@@ -427,7 +427,7 @@ const SYMBOL_ENRICHMENT = {
   "World.createHingeJoint": {
     summary:
       "Creates a 1-DOF revolute HingeJoint with local anchors/axes, optional angular limits, and optional torque-limited motor.",
-    units: "anchors in local m, angles in rad, motorSpeed in rad/s, maxMotorTorque in N*m",
+    units: "anchors in local m, angles in rad, motorSpeed in rad/s, maxMotorTorque in N*m, motor work in J",
     relatedGuides: ["joints"],
     relatedScenarios: ["joints-showcase", "multi-turn-gears", "marble-machine"],
     relatedBenchmarks: ["spring-lattice"],
@@ -462,8 +462,8 @@ const SYMBOL_ENRICHMENT = {
     relatedBenchmarks: ["spring-lattice", "damped-oscillator"],
   },
   "World.createSliderJoint": {
-    summary: "Creates a 1-DOF prismatic SliderJoint along local axisA with optional travel limits and linear motor.",
-    units: "translation in m, motorSpeed in m/s, maxMotorForce in N",
+    summary: "Creates a 1-DOF prismatic SliderJoint along local axisA with optional travel limits, force-limited velocity or position control, and signed motor work.",
+    units: "translation in m, motorSpeed in m/s, maxMotorForce in N, motor work in J",
     relatedGuides: ["joints"],
     relatedScenarios: ["gear-rack-and-pinion", "marble-machine"],
     relatedBenchmarks: ["spring-lattice"],

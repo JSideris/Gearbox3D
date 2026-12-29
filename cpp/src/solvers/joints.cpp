@@ -215,6 +215,65 @@ void BallSocketJoint::solvePosition() {
 
 // ==================== HingeJoint ====================
 
+void Joint::setServo(float target, float maxSpeed, float maxEffort, bool enabled) {
+    auto* drive = motorDrive();
+    if (!drive || !std::isfinite(target) || !std::isfinite(maxSpeed) ||
+        !std::isfinite(maxEffort) || maxSpeed < 0 || maxEffort < 0) return;
+    setMotor(0, maxEffort, enabled && maxEffort > 0);
+    drive->servo = true;
+    drive->target = target;
+    drive->maxSpeed = maxSpeed;
+    if (bodyA && bodyA->isEnabled()) bodyA->wakeUp();
+    if (bodyB && bodyB->isEnabled()) bodyB->wakeUp();
+}
+
+float MotorDrive::command(float position, float dt, float effectiveMass, float effort) const {
+    if (dt <= 0 || effectiveMass <= 0 || effort <= 0) return 0;
+    const double error = double(target) - position;
+    // Reserve a stopping distance at the available acceleration, including
+    // this interval's travel. Rationalize the positive quadratic root near zero.
+    const double accel = double(effort) / effectiveMass;
+    const double dv = accel * dt;
+    const double twiceAD = 2 * accel * std::abs(error);
+    const double brakeSpeed = twiceAD / (std::sqrt(dv * dv + twiceAD) + dv);
+    return float(std::copysign(std::min(double(maxSpeed), brakeSpeed), error));
+}
+
+void MotorDrive::record(float rate, float impulse, float requested, float maxImpulse) {
+    // Integrate signed mechanical work with the midpoint generalized speed.
+    // The final multiplier already includes the warm start and every PGS delta.
+    stepWork += impulse * .5f * (startRate + rate);
+    stalled = maxImpulse > 0 && std::abs(impulse) >= maxImpulse &&
+              std::abs(requested) > 1e-5f && std::abs(rate) <= 1e-5f;
+}
+
+void HingeJoint::sampleMotorStart() {
+    if (!enableMotor) return;
+    const Vec3 axis = bodyA->getOrientation().rotate(localAxisA).normalized();
+    drive.startRate = (bodyB->getAngularVelocity() - bodyA->getAngularVelocity()).dot(axis);
+}
+
+void HingeJoint::recordMotorWork() {
+    if (!enableMotor) return;
+    const float rate = (bodyB->getAngularVelocity() - bodyA->getAngularVelocity()).dot(worldAxisA);
+    drive.record(rate, motorImpulse, motorSpeed, maxMotorTorque * currentDt);
+}
+
+void SliderJoint::sampleMotorStart() {
+    if (!enableMotor) return;
+    const Vec3 axis = bodyA->getOrientation().rotate(localAxisA).normalized();
+    const Vec3 va = bodyA->getVelocity() + bodyA->getAngularVelocity().cross(bodyA->getOrientation().rotate(localAnchorA));
+    const Vec3 vb = bodyB->getVelocity() + bodyB->getAngularVelocity().cross(bodyB->getOrientation().rotate(localAnchorB));
+    drive.startRate = (vb - va).dot(axis);
+}
+
+void SliderJoint::recordMotorWork() {
+    if (!enableMotor) return;
+    const Vec3 va = bodyA->getVelocity() + bodyA->getAngularVelocity().cross(rA);
+    const Vec3 vb = bodyB->getVelocity() + bodyB->getAngularVelocity().cross(rB);
+    drive.record((vb - va).dot(worldAxis), motorImpulse, motorSpeed, maxMotorForce * currentDt);
+}
+
 HingeJoint::HingeJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB, Vec3 axisA, Vec3 axisB)
     : Joint(id, a, b), localAnchorA(anchorA), localAnchorB(anchorB),
       localAxisA(axisA.normalized()), localAxisB(axisB.normalized()) {
@@ -264,6 +323,8 @@ void HingeJoint::preSolve(float dt) {
     computePointToPointK(sA->im, sA->invI, rA, sB->im, sB->invI, rB, kLinearInv);
     computeAngular2x2Inv(perp1, perp2, sA->invI, sB->invI, angMassInv);
     axisAngMass = angEffMass(worldAxisA, sA->invI, sB->invI);
+    if (enableMotor && drive.servo)
+        motorSpeed = drive.command(unwrappedAngle, dt, axisAngMass, maxMotorTorque);
 
     limitState = 0;
     if (enableLimit) {
@@ -837,6 +898,8 @@ void SliderJoint::preSolve(float dt) {
     linMass1 = linEffMass(perp1, sA->im, sA->invI, rA, sB->im, sB->invI, rB);
     linMass2 = linEffMass(perp2, sA->im, sA->invI, rA, sB->im, sB->invI, rB);
     axisMass = linEffMass(worldAxis, sA->im, sA->invI, rA, sB->im, sB->invI, rB);
+    if (enableMotor && drive.servo)
+        motorSpeed = drive.command(getJointTranslation(), dt, axisMass, maxMotorForce);
     computeAngularSumK(sA->invI, sB->invI, angMassInv);
 
     limitState = 0;

@@ -43,6 +43,18 @@ struct JointReaction {
     Vec3 angular{};
 };
 
+// Controller parameters and last-step measurements for driven axes.
+// startRate is transient and is sampled before external loads or warm starts.
+struct MotorDrive {
+    bool servo = false;
+    float target = 0, maxSpeed = 0;
+    float startRate = 0, stepWork = 0;
+    bool stalled = false;
+
+    float command(float position, float dt, float effectiveMass, float effort) const;
+    void record(float rate, float impulse, float commandRate, float maxImpulse);
+};
+
 // Base 3D constraint mirroring Gearbox2D's Joint interface.
 class Joint {
 public:
@@ -70,7 +82,20 @@ public:
     // Keep the public reading separate from the per-solve warm-start cache.
     JointReaction stepReaction{};
     Vec3 stepMotorImpulse{}, stepLimitImpulse{};
-    void clearReactions() { stepReaction = {}; stepMotorImpulse = stepLimitImpulse = {}; }
+    virtual MotorDrive* motorDrive() { return nullptr; }
+    virtual void sampleMotorStart() {}
+    virtual void recordMotorWork() {}
+    void setServo(float target, float maxSpeed, float maxEffort, bool enabled = true);
+    float getMotorWork() { auto* m = motorDrive(); return m ? m->stepWork : 0.f; }
+    bool isMotorStalled() { auto* m = motorDrive(); return m && m->stalled; }
+    void clearReactions() {
+        stepReaction = {};
+        stepMotorImpulse = stepLimitImpulse = {};
+        if (auto* m = motorDrive()) {
+            m->stepWork = 0;
+            m->stalled = false;
+        }
+    }
     virtual JointReaction intervalMotorReaction() const { return {}; }
     virtual JointReaction intervalLimitReaction() const { return {}; }
     Vec3 getMotorForce(float invDt) const { return getType() == JointType::SLIDER ? stepMotorImpulse * invDt : Vec3{}; }
@@ -124,6 +149,10 @@ public:
     bool enableLimit = false;
     float lowerAngle = 0.0f;
     float upperAngle = 0.0f;
+    MotorDrive drive;
+    MotorDrive* motorDrive() override { return &drive; }
+    void sampleMotorStart() override;
+    void recordMotorWork() override;
     bool enableMotor = false;
     float motorSpeed = 0.0f;
     float maxMotorTorque = 0.0f;
@@ -170,6 +199,7 @@ public:
         lowerAngle = lower; upperAngle = upper; enableLimit = enabled;
     }
     void setMotor(float speed, float maxTorque, bool enabled = true) override {
+        drive.servo = false;
         motorSpeed = speed; maxMotorTorque = maxTorque; enableMotor = enabled;
     }
 };
@@ -290,6 +320,10 @@ public:
     bool enableLimit = false;
     float lowerTranslation = 0.0f;
     float upperTranslation = 0.0f;
+    MotorDrive drive;
+    MotorDrive* motorDrive() override { return &drive; }
+    void sampleMotorStart() override;
+    void recordMotorWork() override;
     bool enableMotor = false;
     float motorSpeed = 0.0f;
     float maxMotorForce = 0.0f;
@@ -329,6 +363,7 @@ public:
         lowerTranslation = lower; upperTranslation = upper; enableLimit = enabled;
     }
     void setMotor(float speed, float maxForce, bool enabled = true) override {
+        drive.servo = false;
         motorSpeed = speed; maxMotorForce = maxForce; enableMotor = enabled;
     }
 };

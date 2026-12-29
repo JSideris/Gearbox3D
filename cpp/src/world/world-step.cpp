@@ -143,6 +143,7 @@ void World::step() {
             }
         }
 
+        for (auto& entry : jointsMap) entry.second->sampleMotorStart();
         _integrateVelocitiesSubStep(subStepDt);
         // External loads were integrated exactly once above. Advance the
         // entire world to each impact so joint-connected bodies stay in sync.
@@ -159,6 +160,7 @@ void World::step() {
             // substep resolves it normally instead of crossing the obstacle.
             if (!sweep || pass >= maxCCDSubSteps || elapsed >= remaining || elapsed <= 0) break;
             remaining -= elapsed;
+            for (auto& entry : jointsMap) entry.second->sampleMotorStart();
         }
     }
 
@@ -683,6 +685,7 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
     if (!jointsMap.empty()) {
         for (size_t idx = 0; idx < islandCount; ++idx) {
             for (Joint* j : islandScratch[idx].joints) {
+                j->recordMotorWork();
                 const JointReaction impulse = j->intervalReaction();
                 if (loadReports.enabled) loadReports.joint(*j, impulse, dt);
                 j->stepReaction.linear += impulse.linear;

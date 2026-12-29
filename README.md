@@ -24,6 +24,7 @@ The [shared simulation](examples/aircraft.mjs) uses the same physics in the brow
 | Account for opposing forces and pure torque | [Load reporting](examples/load-reporting.mjs) |
 | Measure force and bending at a rigid attachment | [Fixed mount](examples/fixed-mount.mjs) |
 | Move a panel and measure lift | [Control surfaces](examples/control-surfaces.mjs) |
+| Drive a flap and measure landing leg work | [Position servos](examples/servo.mjs) |
 
 Run each file with Node from the built checkout. Rebuild TypeScript and WASM together after upgrading.
 Local inertia now includes all six symmetric components. Regenerate saved snapshots with the same
