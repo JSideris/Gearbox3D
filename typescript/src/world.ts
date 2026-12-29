@@ -868,6 +868,15 @@ export class World {
   setPositionIterations(iters: number) {
     this.world.setPositionIterations(iters);
   }
+  /** Additional impact solves per velocity substep. Defaults to 4, clamped to 0–64. */
+  setMaxCCDSubSteps(steps: number) {
+    this.world.setMaxCCDSubSteps(steps);
+  }
+
+  getMaxCCDSubSteps(): number {
+    return this.world.getMaxCCDSubSteps();
+  }
+
   setVelocitySubSteps(steps: number) {
     this.world.setVelocitySubSteps(steps);
   }

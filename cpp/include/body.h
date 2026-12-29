@@ -28,6 +28,8 @@ public:
 
     // Sleep state (mirrors Gearbox2D)
     bool isSleeping = false;
+    bool getCCDEnabled() const;
+    void setCCDEnabled(bool enabled);
     bool canSleep = true;
     float sleepTimeRequired = 1.0f;
     float timeSinceWake = 1e9f;

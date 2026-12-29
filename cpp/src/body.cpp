@@ -54,6 +54,7 @@ Body::Body(World& world, int id, int worldIndex, emscripten_val options)
     if (isSleeping && type == ObjectType::DYNAMIC_OBJECT) flags |= IS_SLEEPING;
     else isSleeping = false;
     if (hasFixedMass) flags |= HAS_FIXED_MASS;
+    if (readOpt<bool>(options, "ccd", false)) flags |= CCD_ENABLED;
     if (wantsEv) flags |= WANTS_EVENTS;
 
     auto& idata = world.liveBodyIntData;
@@ -462,6 +463,16 @@ void Body::setMaskBits(uint32_t bits) {
     for (Fixture* fix : fixtures) {
         if (fix) fix->setMaskBits(bits);
     }
+}
+
+bool Body::getCCDEnabled() const {
+    return (world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)] & CCD_ENABLED) != 0;
+}
+
+void Body::setCCDEnabled(bool enabled) {
+    auto& flags = world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)];
+    if (enabled) flags |= CCD_ENABLED;
+    else flags &= ~CCD_ENABLED;
 }
 
 void Body::disableCollisionWith(int otherId) {

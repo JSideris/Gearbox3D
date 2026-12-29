@@ -122,6 +122,7 @@ export const IS_SLEEPING = 0x4;
 export const HAS_FIXED_MASS = 0x8;
 export const WANTS_EVENTS = 0x10;
 export const HAS_AERODYNAMICS = 0x20;
+export const CCD_ENABLED = 0x80;
 export const HAS_BUOYANCY = 0x40;
 
 export const EVENT_TYPES = {

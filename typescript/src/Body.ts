@@ -444,6 +444,13 @@ export class Body {
     return this.floats.get(BODY_IAZ_OFFSET);
   }
 
+  getCCDEnabled(): boolean {
+    return this.cppBody?.getCCDEnabled() ?? false;
+  }
+  setCCDEnabled(enabled: boolean): void {
+    this.cppBody?.setCCDEnabled(enabled);
+  }
+
   get canSleep() {
     return this.cppBody?.canSleep ?? true;
   }

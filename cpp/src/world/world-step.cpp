@@ -57,12 +57,14 @@ void World::step() {
         }
     }
 
+    bool hasCCD = false;
     stepLoadsScratch.clear();
 
     const int bodyCount = static_cast<int>(bodiesList.size());
     for (int i = 0; i < bodyCount; ++i) {
         liveBodyIntData[GET_BODY_IDATA_INDEX(i, BODY_IDATA_FLAGS)] &= ~(HAS_AABB_COLLISION | HAS_PHYSICAL_COLLISION);
 
+        hasCCD |= (liveBodyIntData[GET_BODY_IDATA_INDEX(i, BODY_IDATA_FLAGS)] & CCD_ENABLED) != 0;
         if (velocitySubSteps > 1) {
             float fx = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NFX)];
             float fy = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NFY)];
@@ -124,10 +126,21 @@ void World::step() {
         }
 
         _integrateVelocitiesSubStep(subStepDt);
-        _syncFixturesAndBvh();
-        _doBroadPhase();
-        _doNarrowPhase(subStepDt);
-        _buildAndSolveIslands(subStepDt);
+        // External loads were integrated exactly once above. Advance the
+        // entire world to each impact so joint-connected bodies stay in sync.
+        const bool sweep = hasCCD && maxCCDSubSteps > 0;
+        float remaining = subStepDt;
+        for (int pass = 0; ; ++pass) {
+            _syncFixturesAndBvh();
+            _doBroadPhase();
+            _doNarrowPhase(remaining);
+            const float segment = sweep ? _earliestImpactTime(remaining) : remaining;
+            const float elapsed = _buildAndSolveIslands(segment, sweep);
+            // Exhaustion leaves poses at the next impact. The next velocity
+            // substep resolves it normally instead of crossing the obstacle.
+            if (!sweep || pass >= maxCCDSubSteps || elapsed >= remaining || elapsed <= 0) break;
+            remaining -= elapsed;
+        }
     }
 
     _doContactManagement();
@@ -429,11 +442,11 @@ void World::_colorIslandSprings(Island& island, int bodyCount) {
     }
 }
 
-void World::_buildAndSolveIslands(float dt) {
+float World::_buildAndSolveIslands(float dt, bool sweep) {
     const int bodyCount = static_cast<int>(bodiesList.size());
     if (bodyCount == 0) {
         lastIslandCount = 0;
-        return;
+        return dt;
     }
 
     // Load hot SolverData for all bodies
@@ -625,6 +638,11 @@ void World::_buildAndSolveIslands(float dt) {
         }
     }
 
+    // A rebound or joint impulse can create a new earlier impact. Recast
+    // with the solved velocities before integrating any positions.
+    if (sweep && (!contactConstraints.empty() || !jointsMap.empty())) {
+        dt = _earliestImpactTime(dt);
+    }
     // Integrate positions for all awake bodies using 4-wide SIMD
     _integratePositionsSIMD(dt);
 
@@ -675,6 +693,7 @@ void World::_buildAndSolveIslands(float dt) {
     for (size_t idx = 0; idx < islandCount; ++idx) {
         _evaluateSleeping(islandScratch[idx], dt);
     }
+    return dt;
 }
 
 void World::_solveIsland(Island& island, float dt) {

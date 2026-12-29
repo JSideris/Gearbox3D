@@ -5,7 +5,7 @@
 #include "gjk-distance.h"
 
 namespace {
-constexpr float tolerance = 1e-5f;
+constexpr float tolerance = SWEEP_TOLERANCE;
 
 struct Geometry {
     const World& world;

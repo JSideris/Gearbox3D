@@ -4,6 +4,8 @@ export interface CppBody {
   sleep(): void;
   wakeUp(): void;
   forceWakeUp(): void;
+  getCCDEnabled(): boolean;
+  setCCDEnabled(enabled: boolean): void;
   canSleep: boolean;
   sleepTimeRequired: number;
   getX(): number;
@@ -316,6 +318,8 @@ export interface CppWorld {
   setGravity(x: number, y: number, z: number): void;
   setVelocityIterations(iters: number): void;
   setPositionIterations(iters: number): void;
+  setMaxCCDSubSteps(steps: number): void;
+  getMaxCCDSubSteps(): number;
   setVelocitySubSteps(steps: number): void;
   setHasPenetrationResolution(v: boolean): void;
   setHasRestitution(v: boolean): void;

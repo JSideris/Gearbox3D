@@ -36,6 +36,8 @@ export interface BodyOptions {
   aerodynamics?: boolean | AerodynamicsOptions;
   linearDamping?: number;
   angularDamping?: number;
+  /** Sweep this body's fixtures for physical collisions during each substep. */
+  ccd?: boolean;
   canSleep?: boolean;
   isSleeping?: boolean;
   sleepTimeRequired?: number;

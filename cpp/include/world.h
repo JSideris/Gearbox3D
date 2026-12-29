@@ -187,6 +187,9 @@ public:
     int velocityIterations = 8;
     int positionIterations = 3;
     int velocitySubSteps = 1;
+    int maxCCDSubSteps = 4;
+    struct SweepMotion { Vec3 delta, angular; Aabb bounds; };
+    std::vector<SweepMotion> sweepScratch;
     float speculativeMargin = 0.01f;
 
     bool hasPenetrationResolution = true;
@@ -297,6 +300,8 @@ public:
     Vec3 getGravity() const { return gravity; }
     void setVelocityIterations(int iters) { velocityIterations = iters > 0 ? iters : 1; }
     void setPositionIterations(int iters) { positionIterations = iters >= 0 ? iters : 0; }
+    void setMaxCCDSubSteps(int n) { maxCCDSubSteps = std::clamp(n, 0, 64); }
+    int getMaxCCDSubSteps() const { return maxCCDSubSteps; }
     void setVelocitySubSteps(int steps) { velocitySubSteps = steps > 0 ? steps : 1; }
     void setHasPenetrationResolution(bool v) { hasPenetrationResolution = v; }
     void setHasRestitution(bool v) { hasRestitution = v; }
@@ -357,7 +362,8 @@ private:
     void _syncFixturesAndBvh();
     void _doBroadPhase();
     void _doNarrowPhase(float dt);
-    void _buildAndSolveIslands(float dt);
+    float _earliestImpactTime(float dt);
+    float _buildAndSolveIslands(float dt, bool sweep = false);
     void _colorIslandContacts(Island& island, int bodyCount);
     void _colorIslandSprings(Island& island, int bodyCount);
     void _solveIsland(Island& island, float dt);

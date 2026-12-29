@@ -1,3 +1,4 @@
+#include "shape-cast.h"
 #include "gjk-distance.h"
 #include "collision-solver.h"
 #include "world.h"
@@ -1817,7 +1818,13 @@ bool CollisionSolver::solvePair(Fixture* fA, Fixture* fB, float dt, std::vector<
         fB->body->type != ObjectType::DYNAMIC_OBJECT;
     if (bothNonDynamic && !isSensorPair) return false;
 
-    const float margin = isSensorPair ? 0.0f : world.speculativeMargin;
+    float margin = isSensorPair ? 0.0f : world.speculativeMargin;
+    // Conservative advancement stops just short of overlap. Include its
+    // tolerance plus roundoff when speculative contacts are disabled.
+    if (!isSensorPair && margin < 2 * SWEEP_TOLERANCE && world.maxCCDSubSteps > 0 &&
+        (fA->body->getCCDEnabled() || fB->body->getCCDEnabled())) {
+        margin = 2 * SWEEP_TOLERANCE;
+    }
     const FixtureTransform tfA = getWorldTransform(fA);
     const FixtureTransform tfB = getWorldTransform(fB);
 

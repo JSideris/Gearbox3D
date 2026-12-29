@@ -3,6 +3,8 @@
 
 class Fixture;
 
+inline constexpr float SWEEP_TOLERANCE = 1e-5f;
+
 struct SweepHit {
     float fraction = 1;
     Vec3 point;
