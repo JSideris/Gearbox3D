@@ -3,10 +3,27 @@
   "limitationsHref": "docs/?doc=limitations",
   "releases": [
     {
+      "version": "0.2.1",
+      "tag": "v0.2.1",
+      "date": "2026-12-29",
+      "status": "Current Release",
+      "summary": "Fixes excess friction when contact pressure drops and updates the earthquake demonstration.",
+      "highlights": [
+        "Limit friction to the final normal impulse and apply the correction to both linear and angular velocity.",
+        "Discard cached friction impulses when a material becomes frictionless.",
+        "Compare when each tower loses 0.8 m of roof height during strong shaking and catch falling debris beneath the table."
+      ],
+      "knownLimitations": [
+        "CCD uses a finite impact budget and requires at least one convex shape. Sensors still sample discrete overlaps.",
+        "Use snapshots from a trusted source and the same engine build. Reacquire body, fixture and joint references after restoring.",
+        "Multithreaded WASM requires cross-origin isolation. The default on GitHub Pages is single-threaded SIMD."
+      ]
+    },
+    {
       "version": "0.2.0",
       "tag": "v0.2.0",
       "date": "2026-12-29",
-      "status": "Current Release",
+      "status": "Previous Release",
       "summary": "Track impacts by fixture, sweep convex shapes through the world and resume simulation from binary snapshots.",
       "highlights": [
         "Turn on continuous collision detection for individual fast-moving bodies.",
