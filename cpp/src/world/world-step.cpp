@@ -104,9 +104,11 @@ void World::step() {
     }
 
     eventData.clear();
+    contactReports.clear();
 
     const float subStepDt = timeStep / static_cast<float>(velocitySubSteps);
     for (int s = 0; s < velocitySubSteps; ++s) {
+        contactReports.substep = s;
         if (diagnosticsEnabled) {
             diagBuffers.clearFluidStepData();
         }
@@ -557,6 +559,21 @@ void World::_buildAndSolveIslands(float dt) {
 
     lastIslandCount = islandCount;
 
+    // Capture point velocities before warm-starting. The post-solve pass below
+    // visits the same stable island/contact order after all workers have joined.
+    size_t reportRow = contactReports.count();
+    if (contactReports.enabled) {
+        for (size_t idx = 0; idx < islandCount; ++idx) {
+            for (const auto* c : islandScratch[idx].contacts) {
+                if (!c->fA || !c->fB) continue;
+                for (int i = 0; i < c->pointCount; ++i) {
+                    const auto& pt = c->points[i];
+                    contactReports.append(c->fA, c->fB, c->normal, pt.point, pt.depth, pt.id.key, false);
+                }
+            }
+        }
+    }
+
     // Solve velocity constraints across islands (parallelized via ThreadPool when GEARBOX_MT is active)
 #ifdef GEARBOX_MT
     if (threadPool && islandCount > 1) {
@@ -582,7 +599,7 @@ void World::_buildAndSolveIslands(float dt) {
             if (!c->fA || !c->fB) continue;
             std::pair<int, int> key{std::min(c->fA->id, c->fB->id), std::max(c->fA->id, c->fB->id)};
             warmStartImpulses[key].count = 0;
-            resolvedImpulses[key] = 0.0f;
+            // resolvedImpulses accumulates across the entire world step.
         }
     }
     for (size_t idx = 0; idx < islandCount; ++idx) {
@@ -602,6 +619,7 @@ void World::_buildAndSolveIslands(float dt) {
                     ++ws.count;
                 }
                 totalNormalImpulse += c->points[i].normalImpulse;
+                if (contactReports.enabled) contactReports.resolve(reportRow++, *c, c->points[i]);
             }
             resolvedImpulses[key] += totalNormalImpulse;
         }
@@ -770,6 +788,12 @@ void World::_evaluateSleeping(Island& island, float dt) {
 }
 
 void World::_doContactManagement() {
+    for (size_t i = 0; i < contactReports.count(); ++i) {
+        const auto* ids = &contactReports.ints[i * ContactReports::INT_STRIDE];
+        const auto it = resolvedImpulses.find({ids[2], ids[3]});
+        if (it != resolvedImpulses.end())
+            contactReports.floats[i * ContactReports::FLOAT_STRIDE + 17] = it->second;
+    }
     // Emit COLLISION_START for new pairs
     for (const auto& pair : currentPairs) {
         if (prevPairs.find(pair) == prevPairs.end()) {

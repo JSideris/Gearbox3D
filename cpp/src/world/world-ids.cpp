@@ -53,6 +53,14 @@ void World::syncDefragmentedIds() {
         return (it != map.end()) ? it->second : id;
     };
 
+    for (size_t offset = 0; offset < contactReports.ints.size(); offset += ContactReports::INT_STRIDE) {
+        auto* ids = &contactReports.ints[offset];
+        for (int i = 0; i < 2; ++i) {
+            ids[i] = remapPair(tempBodyIdMap, ids[i]);
+            ids[i+2] = remapPair(tempFixtureIdMap, ids[i+2]);
+        }
+    }
+
     if (!tempBodyIdMap.empty()) {
         if (!disabledPairs.empty()) {
             std::unordered_set<std::pair<int, int>, PairHash, PairEqual> nextSet;

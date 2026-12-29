@@ -131,6 +131,17 @@ export class Body {
     );
   }
 
+  /** Filter the last step's live samples by internal body identity. */
+  getContacts() {
+    return this.world
+      .getContacts()
+      .filter(
+        (c) =>
+          c.internalBodyIdA === this.internalId ||
+          c.internalBodyIdB === this.internalId,
+      );
+  }
+
   get id() {
     return this._externalId;
   }

@@ -13,6 +13,7 @@ import {
   QUERY_FLAGS,
 } from "./constants.js";
 import { BufferView } from "./BufferAccessor.js";
+import { Contact, ContactStream } from "./Contact.js";
 import { Body } from "./Body.js";
 import { Fixture } from "./Fixture.js";
 import { ForceField, type ForceFieldOptions } from "./ForceField.js";
@@ -91,6 +92,10 @@ export class World {
   private _batchOffsets: Int32Array = new Int32Array(0);
   private _batchInput: Float32Array = new Float32Array(0);
   private _batchExclude: Int32Array = new Int32Array(0);
+
+  private contactStream = new ContactStream(this);
+  /** One callback per resolved point with positive normal impulse. Enable reporting first. */
+  onContactImpulse?: (contact: Contact) => void;
 
   // Zero-copy opt-in diagnostic views
   private _diagHeader: Int32Array | null = null;
@@ -1075,6 +1080,19 @@ export class World {
     };
   }
 
+  setContactReportingEnabled(enabled: boolean) {
+    this.world.setContactReportingEnabled(enabled);
+  }
+
+  getContactReportingEnabled(): boolean {
+    return this.world.getContactReportingEnabled();
+  }
+
+  /** Reusable view of all point samples from the last step, including sensors. */
+  getContacts(): readonly Contact[] {
+    return this.contactStream.read();
+  }
+
   // --- Opt-In Read-Only Engine Diagnostics ---
   setDiagnosticsEnabled(enabled: boolean): void {
     this.world.setDiagnosticsEnabled?.(enabled);
@@ -1392,6 +1410,12 @@ export class World {
     this.world.step();
     this.stepCount++;
     this.refreshViews();
+
+    if (this.onContactImpulse) {
+      for (const contact of this.getContacts()) {
+        if (contact.normalImpulse > 0) this.onContactImpulse?.(contact);
+      }
+    }
 
     const eventCount = this.world.getEventCount();
     if (eventCount > 0) {

@@ -285,6 +285,10 @@ export interface CppWorld {
   getBatchExcludeView(): Int32Array;
 
   // Opt-in read-only diagnostics (optional so partial test mocks remain valid)
+  setContactReportingEnabled(enabled: boolean): void;
+  getContactReportingEnabled(): boolean;
+  getContactIntsView(): Int32Array;
+  getContactFloatsView(): Float32Array;
   setDiagnosticsEnabled?(enabled: boolean): void;
   getDiagnosticsEnabled?(): boolean;
   collectContactDiagnostics?(): number;

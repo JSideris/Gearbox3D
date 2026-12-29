@@ -255,6 +255,7 @@ void World::clear() {
     std::fill(liveFixtureFloatData.begin(), liveFixtureFloatData.end(), 0.0f);
     std::fill(liveFixtureIntData.begin(), liveFixtureIntData.end(), 0);
     eventData.clear();
+    contactReports.clear();
     nextFixtureId = 1;
 }
 

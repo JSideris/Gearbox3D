@@ -12,6 +12,7 @@ export * from "./ForceField.js";
 export * from "./constants.js";
 export * from "./types.js";
 export * from "./BufferAccessor.js";
+export { Contact } from "./Contact.js";
 export * from "./Body.js";
 export * from "./Fixture.js";
 export * from "./joints.js";

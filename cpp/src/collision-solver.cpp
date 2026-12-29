@@ -2119,6 +2119,16 @@ bool CollisionSolver::solvePair(Fixture* fA, Fixture* fB, float dt, std::vector<
     }
 
     if (isSensorPair) {
+        // Sensor manifolds never enter the solver. Only publish simulation contacts.
+        if (world.contactReports.enabled && &outContacts == &world.contactConstraints) {
+            for (const auto& m : manifolds) {
+                for (int i = 0; i < m.count; ++i) {
+                    const auto& pt = m.points[i];
+                    if (pt.depth >= 0.f)
+                        world.contactReports.append(fA, fB, m.normal, pt.point, pt.depth, pt.id, true);
+                }
+            }
+        }
         return anyPhysicallyOverlapping;
     }
 

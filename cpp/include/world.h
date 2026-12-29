@@ -30,6 +30,7 @@
 #include "buoyancy.h"
 #include "spatial-query.h"
 #include "diagnostics.h"
+#include "contact-reports.h"
 
 class Body;
 class Fixture;
@@ -170,6 +171,12 @@ public:
 
     // Opt-in, read-only diagnostic buffers (disabled by default for zero overhead)
     DiagnosticBuffers diagBuffers;
+    ContactReports contactReports;
+    void setContactReportingEnabled(bool enabled) {
+        contactReports.enabled = enabled;
+        if (!enabled) contactReports.clear();
+    }
+    bool getContactReportingEnabled() const { return contactReports.enabled; }
     bool diagnosticsEnabled = false;
     size_t lastIslandCount = 0;
 
@@ -325,6 +332,8 @@ public:
     emscripten_val getBatchOffsetsView();
     emscripten_val getBatchInputView();
     emscripten_val getBatchExcludeView();
+    emscripten_val getContactIntsView();
+    emscripten_val getContactFloatsView();
     emscripten_val getDiagHeader();
     emscripten_val getDiagContactIntsView();
     emscripten_val getDiagContactFloatsView();

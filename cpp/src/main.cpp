@@ -241,6 +241,11 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("getBatchOffsetsView", &World::getBatchOffsetsView)
         .function("getBatchInputView", &World::getBatchInputView)
         .function("getBatchExcludeView", &World::getBatchExcludeView)
+        .function("setContactReportingEnabled", &World::setContactReportingEnabled)
+        .function("getContactReportingEnabled", &World::getContactReportingEnabled)
+        .function("getContactIntsView", &World::getContactIntsView)
+        .function("getContactFloatsView", &World::getContactFloatsView)
+
         // Opt-In Read-Only Diagnostics
         .function("setDiagnosticsEnabled", &World::setDiagnosticsEnabled)
         .function("getDiagnosticsEnabled", &World::getDiagnosticsEnabled)
