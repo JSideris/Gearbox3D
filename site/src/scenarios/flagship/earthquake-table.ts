@@ -13,9 +13,28 @@ const DEFAULT_PARAMS = {
   isolatorDamping: 0.35,
 } as const;
 
+const ROOF_LOSS_M = 0.8;
+
+// Zero means the threshold has not been crossed. Keep the first crossing
+// even if a block rebounds or lands back on the table.
+function firstRoofDrop(
+  ctx: ScenarioContext,
+  tower: "rigid" | "isolated",
+  y: number,
+  step: number,
+): number {
+  const key = tower + "RoofDropStep";
+  const previous = ctx.getMeta<number>(key);
+  if (previous !== undefined) return previous;
+  const start = ctx.getMeta<number>(tower + "RoofStartY");
+  if (start === undefined || start - y < ROOF_LOSS_M) return 0;
+  ctx.setMeta(key, step);
+  return step;
+}
+
 export const earthquakeTableScenario: ScenarioDefinition = {
   id: "earthquake-table",
-  revision: 1,
+  revision: 2,
   title: "Earthquake Shake Table & Base-Isolated Tower",
   summary:
     "Flagship seismic contact-and-spring showcase: a kinematically driven shake table comparing a rigid-foundation 5-story block tower side-by-side with a SpringJoint base-isolated tower.",
@@ -93,7 +112,7 @@ export const earthquakeTableScenario: ScenarioDefinition = {
       id: "resonant-quake",
       label: "Strong Resonant Quake (0.85 m, 1.9 Hz)",
       description:
-        "High-energy horizontal acceleration testing toppling of the unisolated tower while the isolated tower survives longer.",
+        "Compare when each roof first drops 0.8 m from its own starting height. The unisolated tower should reach that threshold first.",
       seed: 1,
       dt: 1 / 60,
       targetSteps: 300,
@@ -278,6 +297,21 @@ export const earthquakeTableScenario: ScenarioDefinition = {
       });
     }
 
+    // Debris can leave the edges of the moving platform during strong shaking.
+    world.createBody({
+      id: 2,
+      type: BODY_TYPES.FIXED_OBJECT,
+      shape: SHAPES.PLANE,
+      y: -0.5,
+      nx: 0,
+      ny: 1,
+      nz: 0,
+      restitution: 0,
+    });
+    ctx.registerVisual({ bodyId: 2, shape: "plane", colorHex: 0x334155 });
+
+    ctx.setMeta("rigidRoofStartY", world.getBodyById(104)!.y);
+    ctx.setMeta("isolatedRoofStartY", world.getBodyById(214)!.y);
     ctx.setMeta("amp", amp);
     ctx.setMeta("freq", freq);
     ctx.setMeta("maxRigidDrift", 0);
@@ -320,6 +354,8 @@ export const earthquakeTableScenario: ScenarioDefinition = {
       tableX: table?.x ?? 0,
       rigidTopY: rigidTop?.y ?? 0,
       isolatedTopY: isoTop?.y ?? 0,
+      rigidRoofDropStep: firstRoofDrop(ctx, "rigid", rigidTop?.y ?? 0, step),
+      isolatedRoofDropStep: firstRoofDrop(ctx, "isolated", isoTop?.y ?? 0, step),
       maxRigidStoryDriftM: maxRigid,
       maxIsolatedStoryDriftM: maxIso,
     };
@@ -337,7 +373,26 @@ export const earthquakeTableScenario: ScenarioDefinition = {
     const amp = Number(
       ctx.params.quakeAmplitudeM ?? DEFAULT_PARAMS.quakeAmplitudeM,
     );
-    if (step >= 180) {
+    if (ctx.preset.id === "resonant-quake") {
+      const deadline = ctx.preset.targetSteps;
+      const rigid = m.rigidRoofDropStep;
+      const isolated = m.isolatedRoofDropStep;
+      if (rigid > 0 || isolated > 0 || step >= deadline) {
+        invs.push({
+          id: "rigid-tower-drops-first",
+          label: "Unisolated roof loses 0.8 m first",
+          passed:
+            rigid > 0 && rigid <= deadline && (isolated === 0 || rigid < isolated),
+          step,
+          observed: rigid,
+          expected:
+            isolated > 0 && isolated <= deadline
+              ? `before step ${isolated}`
+              : `by step ${deadline}`,
+          unit: "steps",
+        });
+      }
+    } else if (step >= 180) {
       if (isoFreq <= 1.5) {
         invs.push({
           id: "isolated-tower-standing",

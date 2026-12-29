@@ -114,6 +114,7 @@ export interface VisualHint {
 }
 
 export interface ScenarioContext {
+  preset: ScenarioPreset;
   engine: Gearbox3D;
   world: World;
   seed: number;

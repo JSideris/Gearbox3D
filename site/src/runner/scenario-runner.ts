@@ -141,6 +141,7 @@ export class ScenarioRunner {
     this.world = world;
 
     const ctx: ScenarioContext = {
+      preset: this.config.preset,
       engine: this.engine,
       world,
       seed: this.config.seed,

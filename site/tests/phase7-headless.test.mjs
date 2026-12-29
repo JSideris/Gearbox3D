@@ -1,3 +1,4 @@
+import { testEarthquakeTable } from "./earthquake-table.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -493,6 +494,7 @@ try {
   testHeadlessExportParity74();
   testDomAndThreeFreeModules();
   const { engine } = await loadNodeEngine({ mode: "st" });
+  testEarthquakeTable(engine);
   await test92ScenariosAndSixFlagships(engine);
   await testCannonEsAndCandidateEvaluations();
   await testExtendedBenchmarkWorkloads();
