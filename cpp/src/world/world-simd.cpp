@@ -20,7 +20,7 @@ void World::_integrateVelocitiesSIMD(float dt) {
     const V128 vMaxAng = v128_splat_f32(MAX_ANGULAR_VELOCITY);
     const V128 vMinAng = v128_splat_f32(-MAX_ANGULAR_VELOCITY);
     const V128 vDynamicType = v128_splat_i32(static_cast<int>(ObjectType::DYNAMIC_OBJECT));
-    const V128 vSleepBit = v128_splat_i32(IS_SLEEPING);
+    const V128 vInactiveBits = v128_splat_i32(IS_SLEEPING | IS_DISABLED);
     const V128 vZeroI = v128_splat_i32(0);
 
     float* f = liveBodyFloatData.data();
@@ -34,7 +34,7 @@ void World::_integrateVelocitiesSIMD(float dt) {
         V128 vFlags = v128_load_f32(&id[GET_BODY_IDATA_INDEX(i, BODY_IDATA_FLAGS)]);
 
         V128 isDynamic = v128_eq_i32(vType, vDynamicType);
-        V128 isAwake = v128_eq_i32(v128_and(vFlags, vSleepBit), vZeroI);
+        V128 isAwake = v128_eq_i32(v128_and(vFlags, vInactiveBits), vZeroI);
         V128 activeMask = v128_and(laneMask, v128_and(isDynamic, isAwake));
 
         if (!v128_any_true(activeMask)) continue;
@@ -132,7 +132,7 @@ void World::_integratePositionsSIMD(float dt) {
     const V128 vOne = v128_splat_f32(1.0f);
     const V128 vEps = v128_splat_f32(1e-12f);
     const V128 vFixedType = v128_splat_i32(static_cast<int>(ObjectType::FIXED_OBJECT));
-    const V128 vSleepBit = v128_splat_i32(IS_SLEEPING);
+    const V128 vInactiveBits = v128_splat_i32(IS_SLEEPING | IS_DISABLED);
     const V128 vZeroI = v128_splat_i32(0);
 
     float* f = liveBodyFloatData.data();
@@ -147,7 +147,7 @@ void World::_integratePositionsSIMD(float dt) {
 
         // Both DYNAMIC and KINEMATIC bodies integrate positions when awake
         V128 notFixed = v128_ne_i32(vType, vFixedType);
-        V128 isAwake = v128_eq_i32(v128_and(vFlags, vSleepBit), vZeroI);
+        V128 isAwake = v128_eq_i32(v128_and(vFlags, vInactiveBits), vZeroI);
         V128 activeMask = v128_and(laneMask, v128_and(notFixed, isAwake));
 
         if (!v128_any_true(activeMask)) continue;

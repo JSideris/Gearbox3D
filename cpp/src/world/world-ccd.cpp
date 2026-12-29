@@ -9,6 +9,7 @@
 float World::_earliestImpactTime(float dt) {
     sweepScratch.resize(fixturesList.size());
     for (const Fixture* f : fixturesList) {
+        if (f->bvhNode < 0) continue;
         const Body* b = f->body;
         auto& motion = sweepScratch[f->worldIndex];
         if (b->isSleeping || b->type == ObjectType::FIXED_OBJECT) {
@@ -22,11 +23,11 @@ float World::_earliestImpactTime(float dt) {
 
     float earliest = 1;
     for (const Fixture* a : fixturesList) {
-        if (!a->body->getCCDEnabled() || a->isSensor()) continue;
+        if (a->bvhNode < 0 || !a->body->getCCDEnabled() || a->isSensor()) continue;
         const auto& ma = sweepScratch[a->worldIndex];
         const auto props = a->getCollisionProperties();
         for (const Fixture* b : fixturesList) {
-            if (a->body == b->body || b->isSensor()) continue;
+            if (b->bvhNode < 0 || a->body == b->body || b->isSensor()) continue;
             if (a->id > b->id && b->body->getCCDEnabled()) continue;
             if (a->body->type != ObjectType::DYNAMIC_OBJECT && b->body->type != ObjectType::DYNAMIC_OBJECT) continue;
             const auto& mb = sweepScratch[b->worldIndex];

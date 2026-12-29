@@ -4,6 +4,7 @@ export interface CppBody {
   sleep(): void;
   wakeUp(): void;
   forceWakeUp(): void;
+  setEnabled(enabled: boolean): void;
   getCCDEnabled(): boolean;
   setCCDEnabled(enabled: boolean): void;
   canSleep: boolean;

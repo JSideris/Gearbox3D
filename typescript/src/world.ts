@@ -502,6 +502,16 @@ export class World {
     return body;
   }
 
+  /** Toggle an assembly between steps. Validate every wrapper before changing the first. */
+  setBodiesEnabled(bodies: readonly Body[], enabled: boolean): void {
+    for (const body of bodies) {
+      if (this.bodiesByInternalId[body.internalId] !== body) {
+        throw new Error("Body does not belong to this world");
+      }
+    }
+    for (const body of bodies) body.setEnabled(enabled);
+  }
+
   createFixture(bodyId: number, options: FixtureOptions): Fixture {
     const body = this.bodiesById[bodyId];
     if (!body) throw new Error(`Body with id ${bodyId} not found`);

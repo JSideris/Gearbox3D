@@ -50,7 +50,7 @@ Body::Body(World& world, int id, int worldIndex, emscripten_val options)
         mass = 0.0f;
     }
 
-    int flags = 0;
+    int flags = readOpt<bool>(options, "enabled", true) ? 0 : IS_DISABLED;
     if (isSleeping && type == ObjectType::DYNAMIC_OBJECT) flags |= IS_SLEEPING;
     else isSleeping = false;
     if (hasFixedMass) flags |= HAS_FIXED_MASS;
@@ -327,6 +327,7 @@ void Body::setSleepTimer(float t) { world.liveBodyFloatData[GET_BODY_FDATA_INDEX
 bool Body::wantsEvents() const { return (world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)] & WANTS_EVENTS) != 0; }
 
 void Body::applyForce(float fx, float fy, float fz) {
+    if (!isEnabled()) return;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NFX)] += fx;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NFY)] += fy;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NFZ)] += fz;
@@ -335,6 +336,7 @@ void Body::applyForce(float fx, float fy, float fz) {
 void Body::applyForce(const Vec3& force) { applyForce(force.x, force.y, force.z); }
 
 void Body::applyTorque(float tx, float ty, float tz) {
+    if (!isEnabled()) return;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NTX)] += tx;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NTY)] += ty;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NTZ)] += tz;
@@ -343,6 +345,7 @@ void Body::applyTorque(float tx, float ty, float tz) {
 void Body::applyTorque(const Vec3& torque) { applyTorque(torque.x, torque.y, torque.z); }
 
 void Body::applyImpulse(float ix, float iy, float iz, float px, float py, float pz) {
+    if (!isEnabled()) return;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIX)] += ix;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIY)] += iy;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIZ)] += iz;
@@ -357,6 +360,7 @@ void Body::applyImpulse(float ix, float iy, float iz, float px, float py, float 
 }
 
 void Body::applyAngularImpulse(float ix, float iy, float iz) {
+    if (!isEnabled()) return;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAX)] += ix;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAY)] += iy;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAZ)] += iz;
@@ -369,6 +373,49 @@ Vec3 Body::localToWorld(const Vec3& localPoint) const {
 
 Vec3 Body::worldToLocal(const Vec3& worldPoint) const {
     return getOrientation().inverseRotate(worldPoint - getPosition());
+}
+
+bool Body::isEnabled() const {
+    return !(world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)] & IS_DISABLED);
+}
+
+void Body::setEnabled(bool enabled) {
+    if (enabled == isEnabled()) return;
+
+    // Drop queued loads at either boundary, including direct writes to the SoA.
+    for (int field = BODY_FDATA_NFX; field <= BODY_FDATA_NIAZ; ++field)
+        world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, field)] = 0.0f;
+
+    int& flags = world.liveBodyIntData[GET_BODY_IDATA_INDEX(worldIndex, BODY_IDATA_FLAGS)];
+    if (enabled) {
+        flags &= ~IS_DISABLED;
+        forceWakeUp();
+        for (Fixture* f : fixtures) {
+            f->updateAabb();
+            f->bvhNode = world.bvh.insert(f->aabb, f, f->getCollisionProperties());
+        }
+    } else {
+        flags &= ~(HAS_AABB_COLLISION | HAS_PHYSICAL_COLLISION);
+        flags |= IS_DISABLED;
+        world._detachFromBroadphase(this);
+    }
+
+    // A joint remains registered. Wake the other participants when its
+    // support disappears or returns, including gear endpoints C and D.
+    for (Joint* j : joints) {
+        j->clearAccumulatedImpulse();
+        j->stepReaction = {};
+        auto wake = [this](Body* b) {
+            if (b && b != this && b->isEnabled()) b->forceWakeUp();
+        };
+        wake(j->bodyA);
+        wake(j->bodyB);
+        if (j->getType() == JointType::GEAR) {
+            auto* gear = static_cast<GearJoint*>(j);
+            wake(gear->bodyC);
+            wake(gear->bodyD);
+        }
+    }
 }
 
 void Body::sleep() {

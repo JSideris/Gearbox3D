@@ -47,6 +47,7 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("sleep", &Body::sleep)
         .function("wakeUp", &Body::wakeUp)
         .function("forceWakeUp", &Body::forceWakeUp)
+        .function("setEnabled", &Body::setEnabled)
         .function("getCCDEnabled", &Body::getCCDEnabled)
         .function("setCCDEnabled", &Body::setCCDEnabled)
         .property("canSleep", &Body::canSleep)

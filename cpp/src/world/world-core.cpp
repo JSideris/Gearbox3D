@@ -84,7 +84,7 @@ int World::createFixture(int bodyId, int fixtureId, emscripten_val options, bool
 
     body->addFixture(fixture, recomputeMass);
     fixture->updateAabb();
-    fixture->bvhNode = bvh.insert(fixture->aabb, fixture, fixture->getCollisionProperties());
+    if (body->isEnabled()) fixture->bvhNode = bvh.insert(fixture->aabb, fixture, fixture->getCollisionProperties());
 
     return fixture->worldIndex;
 }
@@ -115,6 +115,56 @@ void World::releaseFixtureSlot(Fixture* fixture) {
     delete fixture;
 }
 
+// Used for both temporary exclusion and permanent removal. A sleeping
+// neighbor may retain a support link after the awake side cleared its list.
+void World::_detachFromBroadphase(Body* body) {
+    const int id = body->id;
+    for (Body* other : bodiesList) {
+        if (other == body) continue;
+        const int count = other->getContactCount();
+        other->removeContact(body);
+        if (other->getContactCount() != count) other->wakeUp();
+    }
+    body->clearContacts();
+    for (Fixture* fixture : body->fixtures) {
+        if (fixture->bvhNode >= 0) {
+            bvh.remove(fixture->bvhNode);
+            fixture->bvhNode = -1;
+        }
+        liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fixture->worldIndex, FIXTURE_IDATA_FLAGS)] &=
+            ~(HAS_AABB_COLLISION | HAS_PHYSICAL_COLLISION);
+    }
+
+    // Scrub contact & warm-start entries referencing this body or its fixtures
+    for (auto it = bodyContactCounts.begin(); it != bodyContactCounts.end(); ) {
+        if (it->first.first == id || it->first.second == id) it = bodyContactCounts.erase(it);
+        else ++it;
+    }
+    for (Fixture* fixture : body->fixtures) {
+        int fId = fixture->id;
+        auto scrubSet = [fId](auto& s) {
+            for (auto it = s.begin(); it != s.end(); ) {
+                if (it->first == fId || it->second == fId) it = s.erase(it);
+                else ++it;
+            }
+        };
+        auto scrubMap = [fId](auto& m) {
+            for (auto it = m.begin(); it != m.end(); ) {
+                if (it->first.first == fId || it->first.second == fId) it = m.erase(it);
+                else ++it;
+            }
+        };
+        scrubSet(currentPairs);
+        scrubSet(prevPairs);
+        scrubMap(resolvedImpulses);
+        scrubMap(warmStartImpulses);
+    }
+
+    contactConstraints.clear();
+    lastIslandCount = 0;
+    diagBuffers.clearStepData();
+}
+
 int World::removeObject(int id) {
     auto itBody = bodiesMap.find(id);
     if (itBody == bodiesMap.end()) return -1;
@@ -133,52 +183,9 @@ int World::removeObject(int id) {
     }
     for (int jId : jointsToRemove) removeJoint(jId);
 
-    // Wake any sleeping bodies that were supported by / touching this body
-    for (Body* other : body->getContacts()) {
-        if (other && other != body) {
-            other->removeContact(body);
-            if (other->isSleeping && other->type == ObjectType::DYNAMIC_OBJECT) {
-                other->wakeUp();
-            }
-        }
-    }
-
-    // Remove fixtures and BVH leaves
-    std::vector<int> fixtureIds;
-    fixtureIds.reserve(body->fixtures.size());
-    for (Fixture* fixture : body->fixtures) {
-        fixtureIds.push_back(fixture->id);
-        if (fixture->bvhNode >= 0) {
-            bvh.remove(fixture->bvhNode);
-            fixture->bvhNode = -1;
-        }
-        releaseFixtureSlot(fixture);
-    }
+    _detachFromBroadphase(body);
+    for (Fixture* f : body->fixtures) releaseFixtureSlot(f);
     body->fixtures.clear();
-
-    // Scrub contact & warm-start entries referencing this body or its fixtures
-    for (auto it = bodyContactCounts.begin(); it != bodyContactCounts.end(); ) {
-        if (it->first.first == id || it->first.second == id) it = bodyContactCounts.erase(it);
-        else ++it;
-    }
-    for (int fId : fixtureIds) {
-        auto scrubSet = [fId](auto& s) {
-            for (auto it = s.begin(); it != s.end(); ) {
-                if (it->first == fId || it->second == fId) it = s.erase(it);
-                else ++it;
-            }
-        };
-        auto scrubMap = [fId](auto& m) {
-            for (auto it = m.begin(); it != m.end(); ) {
-                if (it->first.first == fId || it->first.second == fId) it = m.erase(it);
-                else ++it;
-            }
-        };
-        scrubSet(currentPairs);
-        scrubSet(prevPairs);
-        scrubMap(resolvedImpulses);
-        scrubMap(warmStartImpulses);
-    }
 
     // Dense swap-and-pop for the Body slot and SoA rows
     if (bIdx != -1 && bIdx < static_cast<int>(bodiesList.size())) {
@@ -205,10 +212,6 @@ int World::removeObject(int id) {
     if (id >= 0 && id < static_cast<int>(_idToBody.size())) {
         _idToBody[id] = nullptr;
     }
-    // Invalidate transient step caches referencing freed Body*/Fixture* pointers
-    contactConstraints.clear();
-    lastIslandCount = 0;
-    diagBuffers.clearStepData();
     delete body;
     return bIdx;
 }

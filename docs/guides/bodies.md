@@ -99,3 +99,28 @@ All numeric getters (`x`, `y`, `z`, `qx..qw`, `vx..vz`, `wx..wz`, `mass`, `flags
 ## Performance Implications
 
 Allowing resting dynamic bodies to sleep (`canSleep: true`) lets DFS island sleeping skip integration and contact solving for idle stacks, yielding dramatic speedups in dense scenes.
+
+## Suspend a body or an assembly
+
+Call `body.setEnabled(false)` between steps or create the body with
+`enabled: false`. Use `body.isEnabled()` to check participation. To suspend an
+assembly, pass its current wrappers to `world.setBodiesEnabled([hull, leg], false)`.
+The world checks all wrappers before toggling any of them.
+
+- A disabled body retains its identity, fixtures, pose, velocities and joint
+  definitions. It remains accessible by ID. Its fixtures leave the broadphase
+  and all spatial queries, including rays and shape casts. Sleeping bodies, in
+  contrast, remain collidable.
+- Integration, CCD, force fields, fluid loads and attached constraints pause.
+  A gear pauses if any of its four endpoints is disabled. Other connected
+  bodies can still move. Queued loads are discarded and forces, torques and
+  impulses submitted while disabled are ignored.
+- Disabling drops contact history without generating collision-end events.
+  A later collision starts a fresh pair. Re-enable with `body.setEnabled(true)`
+  to wake at the current pose with no catch-up time or cached constraint
+  impulses. Align separated joint anchors before resuming to avoid an abrupt
+  physical correction.
+- Snapshots preserve participation. Reacquire wrappers after restoration.
+
+Run `node examples/body-exclusion.mjs` from a built checkout to replay a
+high-speed crossing while the suspended body is absent from collisions.

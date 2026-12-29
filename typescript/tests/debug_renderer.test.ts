@@ -316,6 +316,7 @@ function createMockWorld() {
         sleep: () => {},
         wakeUp: () => {},
         forceWakeUp: () => {},
+        setEnabled: () => {},
         getCCDEnabled: () => false,
         setCCDEnabled: () => {},
         canSleep: true,

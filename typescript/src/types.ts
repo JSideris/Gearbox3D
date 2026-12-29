@@ -38,6 +38,8 @@ export interface BodyOptions {
   angularDamping?: number;
   /** Sweep this body's fixtures for physical collisions during each substep. */
   ccd?: boolean;
+  /** Start outside the simulation and spatial queries when false. Defaults to true. */
+  enabled?: boolean;
   canSleep?: boolean;
   isSleeping?: boolean;
   sleepTimeRequired?: number;

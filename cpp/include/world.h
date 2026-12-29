@@ -371,6 +371,8 @@ public:
 #endif
 
 private:
+    friend class Body;
+    void _detachFromBroadphase(Body* body);
     void _integrateVelocitiesSubStep(float dt);
     void _integrateVelocitiesSIMD(float dt);
     void _integratePositionsSIMD(float dt);

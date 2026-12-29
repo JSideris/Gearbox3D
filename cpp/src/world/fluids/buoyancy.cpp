@@ -88,7 +88,7 @@ void World::_applyBuoyancy(float dt) {
     for (const auto& kv : buoyantBodies) {
         Body* b = kv.first;
         const BodyBuoyancy3D& cfg = kv.second;
-        if (!b || !cfg.enabled || b->isSleeping || b->type != ObjectType::DYNAMIC_OBJECT) continue;
+        if (!b || !cfg.enabled || !b->isEnabled() || b->isSleeping || b->type != ObjectType::DYNAMIC_OBJECT) continue;
 
         Submersion3D sub = getSubmersion(b->id);
         if (sub.volume <= 1e-7f) continue;

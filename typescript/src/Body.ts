@@ -67,6 +67,7 @@ import {
   BODY_PREV_QW_OFFSET,
   BODY_TYPES,
   IS_SLEEPING,
+  IS_DISABLED,
   WANTS_EVENTS,
   MAX_BODIES,
 } from "./constants.js";
@@ -220,6 +221,16 @@ export class Body {
   get flags() {
     return this.ints.get(BODY_FLAGS_OFFSET);
   }
+  /** Disabled bodies keep their identity and pose but leave the simulation and queries. */
+  isEnabled(): boolean {
+    return (this.flags & IS_DISABLED) === 0;
+  }
+
+  /** Change participation between steps. Re-enabling wakes the body. */
+  setEnabled(enabled: boolean): void {
+    this.cppBody?.setEnabled(enabled);
+  }
+
   get isSleeping() {
     return (this.flags & IS_SLEEPING) !== 0;
   }
@@ -541,6 +552,7 @@ export class Body {
 
   // Zero-copy queued forces, torques, and impulses (mirrors Gearbox2D)
   applyForce(x: number, y: number, z: number) {
+    if (!this.isEnabled()) return;
     this.floats.add(BODY_NFX_OFFSET, x);
     this.floats.add(BODY_NFY_OFFSET, y);
     this.floats.add(BODY_NFZ_OFFSET, z);
@@ -548,6 +560,7 @@ export class Body {
   }
 
   applyTorque(tx: number, ty: number, tz: number) {
+    if (!this.isEnabled()) return;
     this.floats.add(BODY_NTX_OFFSET, tx);
     this.floats.add(BODY_NTY_OFFSET, ty);
     this.floats.add(BODY_NTZ_OFFSET, tz);
@@ -555,6 +568,7 @@ export class Body {
   }
 
   applyImpulse(x: number, y: number, z: number, px = 0, py = 0, pz = 0) {
+    if (!this.isEnabled()) return;
     this.floats.add(BODY_NIX_OFFSET, x);
     this.floats.add(BODY_NIY_OFFSET, y);
     this.floats.add(BODY_NIZ_OFFSET, z);
@@ -571,6 +585,7 @@ export class Body {
   }
 
   applyAngularImpulse(ix: number, iy: number, iz: number) {
+    if (!this.isEnabled()) return;
     this.floats.add(BODY_NIAX_OFFSET, ix);
     this.floats.add(BODY_NIAY_OFFSET, iy);
     this.floats.add(BODY_NIAZ_OFFSET, iz);

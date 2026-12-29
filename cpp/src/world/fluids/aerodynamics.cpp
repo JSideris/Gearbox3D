@@ -232,7 +232,7 @@ void World::_applyAerodynamics(float dt) {
     for (const auto& kv : aeroBodies) {
         Body* b = kv.first;
         const BodyAerodynamics3D& cfg = kv.second;
-        if (!b || b->isSleeping || b->type != ObjectType::DYNAMIC_OBJECT) continue;
+        if (!b || !b->isEnabled() || b->isSleeping || b->type != ObjectType::DYNAMIC_OBJECT) continue;
 
         Vec3 bodyPos = b->getPosition();
         Quat bodyQ = b->getOrientation();

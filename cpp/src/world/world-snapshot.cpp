@@ -147,7 +147,12 @@ struct SnapshotArchive {
                 }
             }
         }
-        check(leaves == w.fixturesList.size() && std::find(seen.begin(), seen.end(), false) == seen.end());
+        size_t expectedLeaves = 0;
+        for (const Fixture* f : w.fixturesList) {
+            if (f->body->isEnabled()) ++expectedLeaves;
+            else if (!check(f->bvhNode == -1)) return;
+        }
+        check(leaves == expectedLeaves && std::find(seen.begin(), seen.end(), false) == seen.end());
     }
 
     template<class T> void columns(std::vector<T>& v, int stride, int width, size_t n) {

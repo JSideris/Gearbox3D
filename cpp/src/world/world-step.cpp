@@ -5,6 +5,15 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+bool jointEnabled(const Joint& joint) {
+    if (!joint.bodyA->isEnabled() || !joint.bodyB->isEnabled()) return false;
+    if (joint.getType() != JointType::GEAR) return true;
+    const auto& gear = static_cast<const GearJoint&>(joint);
+    return gear.bodyC->isEnabled() && gear.bodyD->isEnabled();
+}
+}
+
 // Main 3D Simulation Step — mirrors Gearbox2D's single-pass Sequential Impulse pipeline:
 //   1. Joint wake propagation & per-step flag/diagnostic resets + previous transform capture
 //   2. Per-substep:
@@ -29,6 +38,7 @@ void World::step() {
             changed = false;
             for (auto& pair : jointsMap) {
                 Joint* j = pair.second.get();
+                if (!jointEnabled(*j)) continue;
                 Body* connected[4] = {j->bodyA, j->bodyB, nullptr, nullptr};
                 int count = 2;
                 if (j->getType() == JointType::GEAR) {
@@ -65,8 +75,9 @@ void World::step() {
     for (int i = 0; i < bodyCount; ++i) {
         liveBodyIntData[GET_BODY_IDATA_INDEX(i, BODY_IDATA_FLAGS)] &= ~(HAS_AABB_COLLISION | HAS_PHYSICAL_COLLISION);
 
-        hasCCD |= (liveBodyIntData[GET_BODY_IDATA_INDEX(i, BODY_IDATA_FLAGS)] & CCD_ENABLED) != 0;
-        if (velocitySubSteps > 1) {
+        const int flags = liveBodyIntData[GET_BODY_IDATA_INDEX(i, BODY_IDATA_FLAGS)];
+        hasCCD |= (flags & (IS_DISABLED | CCD_ENABLED)) == CCD_ENABLED;
+        if (velocitySubSteps > 1 && !(flags & IS_DISABLED)) {
             float fx = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NFX)];
             float fy = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NFY)];
             float fz = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NFZ)];
@@ -150,6 +161,7 @@ void World::step() {
 void World::_integrateVelocitiesSubStep(float dt) {
     // 1. Wake sleeping bodies with pending external forces/torques/impulses and sample force fields
     for (Body* body : bodiesList) {
+        if (!body->isEnabled()) continue;
         int bIdx = body->worldIndex;
         if (body->isSleeping && body->type == ObjectType::DYNAMIC_OBJECT) {
             bool hasInput =
@@ -190,7 +202,7 @@ void World::_integrateVelocitiesSubStep(float dt) {
 
         for (int i = first; i < std::min(bodyCount, first + SIMD_LANE_COUNT); ++i) {
             Body* body = bodiesList[i];
-            if (body->isSleeping || body->type != ObjectType::DYNAMIC_OBJECT) continue;
+            if (!body->isEnabled() || body->isSleeping || body->type != ObjectType::DYNAMIC_OBJECT) continue;
 
             float im = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_IM)];
             float nix = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NIX)];
@@ -233,11 +245,9 @@ void World::_integrateVelocitiesSubStep(float dt) {
 void World::_syncFixturesAndBvh() {
     for (Fixture* f : fixturesList) {
         if (!f || !f->body) continue;
-        if (f->body->isSleeping) continue;
+        if (f->bvhNode < 0 || f->body->isSleeping) continue;
         f->updateAabb();
-        if (f->bvhNode >= 0) {
-            f->bvhNode = bvh.moveLeaf(f->bvhNode, f->aabb, f->getCollisionProperties());
-        }
+        f->bvhNode = bvh.moveLeaf(f->bvhNode, f->aabb, f->getCollisionProperties());
     }
 }
 
@@ -482,6 +492,7 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
     for (auto& pair : jointsMap) {
         Joint* j = pair.second.get();
         j->inIsland = false;
+        if (!jointEnabled(*j)) continue;
         if (j->bodyA) {
             j->context.a = &solverBodies[j->bodyA->worldIndex];
             if (j->bodyA->type == ObjectType::DYNAMIC_OBJECT) bodyJointsScratch[j->bodyA->worldIndex].push_back(j);
@@ -509,7 +520,7 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
 
     for (int i = 0; i < bodyCount; ++i) {
         Body* seed = bodiesList[i];
-        if (!seed || visitedScratch[i] || seed->isSleeping || seed->type != ObjectType::DYNAMIC_OBJECT) {
+        if (!seed || visitedScratch[i] || !seed->isEnabled() || seed->isSleeping || seed->type != ObjectType::DYNAMIC_OBJECT) {
             continue;
         }
 
