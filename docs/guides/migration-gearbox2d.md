@@ -35,7 +35,7 @@ Gearbox3D deliberately preserves Gearbox2D's naming, lifecycle, and zero-copy So
 | Gravity | `world.setGravity(gx, gy)` | `world.setGravity(gx, gy, gz)` (default `0, -9.81, 0`) |
 | Position & Velocity | `x, y`, `vx, vy` | `x, y, z`, `vx, vy, vz` |
 | Orientation & Spin | Scalar `r` (rad), `rs` (rad/s) | Unit quaternion `qx, qy, qz, qw` (identity `0,0,0,1`) + vector `wx, wy, wz` |
-| Inertia | Scalar `invInertia` | Local diagonal `invIx, invIy, invIz` + symmetric 3×3 world `wInvIxx..wInvIyz` |
+| Inertia | Scalar `invInertia` | Full symmetric local and world inverse tensors |
 | Shapes | `CIRCLE`, `BOX`, `CAPSULE`, inline `POLYGON` | `SPHERE`, `BOX`, `CAPSULE`, `CYLINDER`, `PLANE`, plus `ShapePool` `CONVEX_HULL`, `TRIANGLE_MESH`, `HEIGHTFIELD` |
 | Joints | `Hinge`, `Distance`, `Spring`, `Gear` | Adds `BallSocketJoint`, `SliderJoint`, and explicit 3D `axisA`/`axisB` on `HingeJoint` |
 | Buoyancy | `setWater({ y, ... })` | `setWater({ surfacePoint, normal, density, drag, velocity })` |

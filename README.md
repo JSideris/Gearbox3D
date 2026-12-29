@@ -8,6 +8,27 @@ Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.m
 
 > **Status:** Engine Phases 0–4 and the interactive website are implemented and verified across native C++ GTest (MT & ST), Jest TypeScript unit suites, real-WASM smoke tests, cross-engine benchmarks, and headless/Playwright site checks. Analytical + GJK/EPA + face-clipping narrowphase, 4-point persistent manifolds, 2-axis Coulomb friction, interleaved PGS solving, 3D Kinematic Restitution Balancing (KRB) with `world.setHasKrb()` ablation, DFS islands & sleep/wake propagation, 4-wide Highway SIMD with scalar diagnostic parity, Emscripten ST/MT WASM builds, `ShapePool` (`ConvexHull`, `TriangleMesh`, `Heightfield`), seven joint types (`Fixed`, `Hinge`, `BallSocket`, `Distance`, `Spring`, `Slider`, `Gear`), 3D buoyancy & aerodynamics, `ForceField`s, zero-copy BVH & batched spatial queries, opt-in read-only diagnostics, and `Gearbox3DDebugRenderer` are live and tested.
 
+## Flight loads and breakable mounts
+
+After `npm run build`, serve the checkout with `npx esbuild --servedir=. --serve=127.0.0.1:8872`.
+Open the [tail mount experiment](http://127.0.0.1:8872/examples/breakable-aircraft.html).
+Compare zero and positive elevator deflection, then rewind and increase the mount strength.
+The [shared simulation](examples/aircraft.mjs) uses the same physics in the browser and WASM tests.
+
+| Operation | Runnable Node example |
+| --- | --- |
+| Average reactions across solver intervals | [Joint reactions](examples/joint-reactions.mjs) |
+| Suspend and resume a vehicle | [Body exclusion](examples/body-exclusion.mjs) |
+| Check angular coupling in an asymmetric vehicle | [Compound inertia](examples/compound-inertia.mjs) |
+| Drain an offset tank in place | [Mass properties](examples/mass-properties.mjs) |
+| Account for opposing forces and pure torque | [Load reporting](examples/load-reporting.mjs) |
+| Measure force and bending at a rigid attachment | [Fixed mount](examples/fixed-mount.mjs) |
+| Move a panel and measure lift | [Control surfaces](examples/control-surfaces.mjs) |
+
+Run each file with Node from the built checkout. Rebuild TypeScript and WASM together after upgrading.
+Local inertia now includes all six symmetric components. Regenerate saved snapshots with the same
+engine build and recheck any reaction thresholds calibrated with multiple velocity substeps.
+
 ## Upgrading from 0.1.x
 
 Rebuild the TypeScript and WASM outputs together. Existing worlds keep discrete stepping by default.

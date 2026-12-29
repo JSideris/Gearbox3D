@@ -1,3 +1,4 @@
+import { testFlightIntegration } from "./flight-integration-test.mjs";
 import { testImpactReplay } from "./impact-replay-test.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -729,8 +730,9 @@ async function run() {
 	world.destroy();
 
 	testImpactReplay(gearbox);
+	testFlightIntegration(gearbox);
 	await import("./snapshot-smoke.mjs");
-	console.log("Gearbox3D WASM smoke test including impact replay PASSED!");
+	console.log("Gearbox3D WASM smoke test including impact replay and flight integration PASSED!");
 }
 
 run().catch((err) => {

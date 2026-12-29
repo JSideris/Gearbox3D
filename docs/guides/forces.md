@@ -15,6 +15,9 @@ benchmarks:
     label: Separated Free-Fall
 api:
   - Body.applyForce
+  - Body.applyForceAtPoint
+  - World.setLoadReportingEnabled
+  - World.getLoads
   - Body.applyTorque
   - Body.applyImpulse
   - Body.applyAngularImpulse
@@ -49,7 +52,7 @@ const crate = world.createBody({
   categoryBits: 0x0002,
 });
 
-// Off-center impulse at world point (0, 0.5, 0) creates both +X translation and -Z spin
+// Off-center impulse at world-space offset (0, 0.5, 0) creates both +X translation and -Z spin
 crate.applyImpulse(2.0, 0, 0, 0, 0.5, 0);
 
 // Box ForceField applying continuous +Y lift only to categoryBits 0x0002
@@ -74,7 +77,7 @@ world.destroy();
 
 - `applyForce(fx, fy, fz)`: **Newtons** (`N`), integrated over `dt` (one step) and cleared after integration.
 - `applyTorque(tx, ty, tz)`: **Newton-meters** (`N·m`), world-space vector.
-- `applyImpulse(ix, iy, iz, px?, py?, pz?)`: **N·s** (`kg·m/s`); optional `(px, py, pz)` is a **world-space** application point generating lever-arm torque `(p - center) × J`.
+- `applyImpulse(ix, iy, iz, px?, py?, pz?)`: **N·s** (`kg·m/s`); optional `(px, py, pz)` is the **world-space offset** from the center of mass. It generates angular impulse `offset × J`.
 - `applyAngularImpulse(ax, ay, az)`: **N·m·s**, world-space angular momentum impulse.
 - `ForceFieldOptions`: `shape: "box" | "sphere"`, `force` in **Newtons**, optional `mask` (defaults to `0xFFFFFFFF`, affecting all dynamic bodies).
 
@@ -84,7 +87,7 @@ Queued forces and impulses accumulate into dedicated SoA columns (`NFX..NIAZ`) a
 
 ## Common Mistakes
 
-- **Passing local coordinates to `applyImpulse`'s optional point `(px, py, pz)`:** The optional application point is in **world coordinates**; convert a local offset with `body.localToWorld(localPt)` first.
+- **Passing an absolute position to `applyImpulse`** gives the wrong lever arm. Convert a local point with `body.localToWorld(localPt)`, then subtract the body's center of mass.
 - **Calling `applyForce()` once and expecting a permanent thruster:** `applyForce()` applies for one step only; call it every step or use a persistent `ForceField`.
 
 ## Performance Implications
@@ -97,8 +100,22 @@ Enable reporting **before** queuing any inputs. The stream preserves the
 source even when two forces cancel in the body's accumulators. For example,
 a thruster applying 60 N one metre from the center produces a 60 N·m moment.
 
-```ts
+```ts exec
+import gearbox from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.setGravity(0, 0, 0);
+world.setTimeStep(1 / 60);
 world.setLoadReportingEnabled(true);
+const craft = world.createBody({
+  id: 42,
+  x: 5,
+  fixtures: [{
+    id: 11, shape: gearbox.shapes.BOX,
+    width: 2, height: 2, depth: 2, density: 1,
+  }],
+});
 craft.applyForceAtPoint(
   { x: 0, y: 60, z: 0 },
   { x: craft.x + 1, y: craft.y, z: craft.z },
@@ -111,6 +128,9 @@ for (const load of world.getLoads()) {
     impulseY += load.linearImpulse.y;
   }
 }
+if (Math.abs(impulseY - 1) > 1e-5 || !(craft.wz > 0))
+  throw new Error("Expected 1 N·s of impulse and positive spin");
+world.destroy();
 ```
 
 Run `node examples/load-reporting.mjs` from a built checkout to reproduce a
@@ -155,3 +175,27 @@ pure couple, with a second simulation restored after queuing the inputs.
   destruction. Snapshots retain reporting enablement and pending sources.
   Restoring or cloning starts with empty output. Disabling clears attribution
   and prior rows while leaving physical inputs intact.
+
+## From load reports to breakage
+
+Open `examples/breakable-aircraft.html` over HTTP from a built checkout.
+The elevator generates lift and drag on the tail body. A fixed joint at the
+tail root transmits the resulting loads to the fuselage.
+
+1. Change the deflection before stepping. Use `world.getSurfaceLoads()` to
+   inspect the aerodynamic forces and the estimated hinge moment. The hinge
+   and the tail root are different measurement points.
+2. For bending at the root, select joint rows for the mount ID on the tail
+   side. Sum the signed Z angular impulses at this anchor and divide by
+   the step duration. The example uses a planar motion with Z as the bending
+   axis. In 3D, project onto the relevant axis at each sample.
+3. Compare the magnitude of the step average with a game-defined strength.
+   Copy report values and collect failed mount IDs before removing any joint.
+   Remove each failed joint once between steps. Both bodies keep moving.
+4. Rewind to compare settings. Reacquire wrappers by ID after restore.
+   Save application state such as damage history separately.
+
+An inline compound has one rigid velocity field and no solved joint between
+its fixtures. Use fixture attribution and the application's connection graph
+to estimate internal loads there, or model the interfaces of interest as
+fixed joints between separate bodies.

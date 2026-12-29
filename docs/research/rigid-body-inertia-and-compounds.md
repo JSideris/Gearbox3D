@@ -60,14 +60,14 @@ guides:
 Real game objects—tables, L-brackets, cargo barges, cranes, and vehicles—rarely have diagonal inertia tensors aligned with their initial spawn axes. When multiple fixtures are attached to a single rigid body with local offsets `p_i` and local rotations `q_i`, Gearbox3D accumulates exact mass properties:
 
 1. Compute each fixture's volume `V_i`, mass `m_i = ρ_i V_i`, and local center of mass `c_i`.
-2. Compute the combined body center of mass `C = (Σ m_i c_i) / M`.
+2. Center the fixture coordinates on the combined mass center `C = (Σ m_i c_i) / M` in the application. Gearbox3D measures offsets from the body origin. Use `body.setMassProperties()` to move that origin explicitly.
 3. Rotate each fixture's primitive inertia tensor into body space via `R_i I_prim R_iᵀ`, then shift it to the combined center of mass using the 3D parallel-axis theorem:
 
 $$
 I_{\text{body}} = \sum_i \left( R_i I_{\text{prim},i} R_i^\top + m_i \left( \|d_i\|^2 \mathbf{1}_3 - d_i d_i^\top \right) \right), \quad d_i = c_i - C
 $$
 
-4. Diagonalize `I_body` into principal axes (updating the body's local inertia diagonal and local principal frame) so the hot SoA solver stores only three principal inverse inertias `(I_xx⁻¹, I_yy⁻¹, I_zz⁻¹)` while reconstructing the exact symmetric world inverse inertia tensor `I_world⁻¹ = R diag(I⁻¹) Rᵀ` each step.
+4. Store all six components of the symmetric inverse tensor in the body SoA. Each step transforms it into world coordinates with `I_world⁻¹ = R I_body⁻¹ Rᵀ`. Diagnostic overlays derive principal directions separately.
 
 ## Why Diagonal Approximations Fail
 

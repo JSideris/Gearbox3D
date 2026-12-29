@@ -46,10 +46,10 @@ Engine Phases 0 through 4 are **Implemented & Verified** across native C++ GTest
 - Graph-colored 4-wide Highway SIMD contact and integration paths with scalar parity checks and optional multithreaded dispatch via Emscripten pthreads (`GEARBOX_MT`).
 - **Verified by:** `cpp/tests/phase_b_solver_krb_inertia_tests.cpp`, `cpp/tests/phase_c_joints_and_simd_perf_tests.cpp`, `site/tests/phase5-headless.test.mjs`.
 
-## Phase 3 — General 3D Shapes, All 6 Joints & Spatial Queries (Implemented & Verified)
+## Phase 3 — General 3D Shapes, Joints & Spatial Queries (Implemented & Verified)
 
 - GJK + EPA + face clipping for `Capsule`, `Cylinder`, and `ConvexHull` (`ShapePool`), plus static midphase BVH for `TriangleMesh` and `Heightfield` terrain.
-- Complete 3D joint solvers: `BallSocketJoint`, `HingeJoint` (with unwrapped multi-turn angles, limits, and motors), `DistanceJoint`, `SpringJoint` (CFM + interleaved PGS order), `SliderJoint` (with limits and motors), and `GearJoint`.
+- Complete 3D joint solvers: `FixedJoint`, `BallSocketJoint`, `HingeJoint` (with unwrapped multi-turn angles, limits, and motors), `DistanceJoint`, `SpringJoint` (CFM + interleaved PGS order), `SliderJoint` (with limits and motors), and `GearJoint`.
 - Zero-copy 3D BVH queries (`queryAABB`, `queryRadius`, `queryRadiusBatch`, `raycast`) with mask filtering and body exclusion.
 - **Verified by:** `cpp/tests/phase_c_joints_and_simd_perf_tests.cpp`, `cpp/tests/phase_d_shapes_queries_fluids_tests.cpp`, `scripts/wasm-smoke-test.mjs`.
 
@@ -59,6 +59,14 @@ Engine Phases 0 through 4 are **Implemented & Verified** across native C++ GTest
 - **3D Aerodynamics:** Uniform atmosphere and `AirGrid3D` trilinear flow fields, automatic oriented drag, explicit `DragSurface3D` panels, and `LiftingSurface3D` angle-of-attack polars.
 - **Ecosystem & Diagnostics:** `ForceField` box/sphere regions, opt-in zero-overhead read-only diagnostics (`setDiagnosticsEnabled`), `Gearbox3DDebugRenderer` for Three.js/WebGPU, and the interactive website with Examples Workbench, 3-Engine Benchmarks, Compare/Sweep Lab, and Searchable Docs.
 - **Verified by:** `cpp/tests/phase_d_shapes_queries_fluids_tests.cpp`, `typescript/tests/debug-renderer.test.ts`, `site/tests/phase1-headless.test.mjs` through `site/tests/phase6-headless.test.mjs`.
+
+## Flight integration
+
+The [body guide](guides/bodies.md) covers changing mass properties and suspending simulation.
+For load paths, combine [fixed joints](guides/joints.md), [attributed forces](guides/forces.md)
+and [moving aerodynamic surfaces](guides/fluids.md). The browser example in
+`examples/breakable-aircraft.html` and the regression suite in
+`scripts/flight-integration-test.mjs` share the same aircraft model.
 
 ## Explicit Current Limitations
 

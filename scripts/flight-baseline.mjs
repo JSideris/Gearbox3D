@@ -189,3 +189,60 @@ if (process.argv.includes("--strict")) {
     "Body exclusion",
   );
 }
+
+// Exercise one attributed input per part. Timings include JS calls and readback.
+// Repeated rows must reuse their wrappers after the first frame.
+for (const parts of [5, 100]) {
+  const test = (enabled) =>
+    measure((world) => {
+      const body = world.createBody({
+        canSleep: false,
+        fixtures: Array.from({ length: parts }, (_, i) => ({
+          ...cube,
+          id: i + 1,
+          localY: i - (parts - 1) / 2,
+        })),
+      });
+      const sources = body.fixtures.map((f) => ({
+        fixtureId: f.id,
+        sourceId: f.id,
+      }));
+      world.setLoadReportingEnabled(enabled);
+      function tick() {
+        for (const source of sources) body.applyForce(0, 1, 0, source);
+        world.step();
+        return world.getLoads();
+      }
+      const rows = [...tick()];
+      const stepUs = averageUs(200, tick);
+      assert.equal(rows.length, enabled ? parts : 0);
+      const last = world.getLoads();
+      assert.equal(last.length, rows.length);
+      rows.forEach((row, i) => assert.equal(last[i], row));
+      return {
+        stepUs,
+        bytes: world.takeSnapshot().length,
+        state: [
+          body.x,
+          body.y,
+          body.z,
+          body.vx,
+          body.vy,
+          body.vz,
+          body.wx,
+          body.wy,
+          body.wz,
+        ],
+      };
+    });
+  const off = test(false),
+    on = test(true);
+  assert.deepEqual(on.state, off.state);
+  console.error("Load reporting benchmark", {
+    parts,
+    offUs: off.stepUs,
+    onUs: on.stepUs,
+    offBytes: off.bytes,
+    onBytes: on.bytes,
+  });
+}
