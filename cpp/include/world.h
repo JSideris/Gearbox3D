@@ -1,6 +1,7 @@
 #pragma once
 
 #include <unordered_map>
+#include <map>
 #include <unordered_set>
 #include <vector>
 #include <array>
@@ -122,7 +123,8 @@ public:
     std::vector<Body*> _idToBody;
     std::vector<Fixture*> _idToFixture;
 
-    std::unordered_map<int, std::unique_ptr<Joint>> jointsMap;
+    // Stable solver traversal regardless of insertion history or restoration.
+    std::map<int, std::unique_ptr<Joint>> jointsMap;
 
     // Contact & warm-start tracking
     std::unordered_set<std::pair<int, int>, PairHash, PairEqual> disabledPairs;
@@ -211,6 +213,19 @@ public:
 
     World();
     ~World();
+
+    // Same-build binary snapshots taken at simulation boundaries.
+    std::vector<uint8_t> takeSnapshot();
+    void writeSnapshot(std::vector<uint8_t>& bytes);
+    bool restoreSnapshot(const std::vector<uint8_t>& bytes);
+#ifdef __EMSCRIPTEN__
+    emscripten_val snapshotView();
+    emscripten_val snapshotInput(unsigned size);
+    bool restoreSnapshotInput() { return restoreSnapshot(snapshotBytes); }
+private:
+    std::vector<uint8_t> snapshotBytes;
+public:
+#endif
 
     // --- Slot & Object Lifecycle ---
     int createBody(int id, emscripten_val options);

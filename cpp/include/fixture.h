@@ -21,6 +21,8 @@ struct MassData3D {
 };
 
 class Fixture {
+    friend struct SnapshotArchive;
+    Fixture(World& w, int id, int index, Body* b) : id(id), body(b), world(w), worldIndex(index) {}
 public:
     int id;
     Body* body;

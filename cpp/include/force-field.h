@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <unordered_map>
+#include <map>
 #include <vector>
 #include "vec3.h"
 
@@ -19,7 +19,7 @@ struct ForceFieldDef {
 // 3D ForceField registry stub (mirrors Gearbox2D's ForceFieldRegistry).
 struct ForceFieldRegistry {
     int nextId = 1;
-    std::unordered_map<int, ForceFieldDef> fields;
+    std::map<int, ForceFieldDef> fields;
 
     int create(const ForceFieldDef& def) {
         int id = nextId++;

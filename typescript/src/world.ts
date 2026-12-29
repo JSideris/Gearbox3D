@@ -1,3 +1,10 @@
+import {
+  encode,
+  decode,
+  SnapshotBuffer,
+  type WorldSnapshot,
+} from "./Snapshot.js";
+export { SnapshotBuffer, type WorldSnapshot } from "./Snapshot.js";
 import type { FlatWater } from "./Buoyancy.js";
 import {
   finite,
@@ -217,6 +224,29 @@ export class World {
     this._heapBytes = this._wasmMemoryGetter?.() ?? 0;
     this._diagHeader = null;
     this._diagGeneration = -1;
+  }
+
+  /** Capture between steps. Snapshots are specific to this engine build. */
+  takeSnapshot(): Uint8Array {
+    return this.writeSnapshot(this.createSnapshotBuffer());
+  }
+
+  createSnapshotBuffer(): SnapshotBuffer {
+    return new SnapshotBuffer();
+  }
+
+  /** The returned view is valid until the buffer is written again. */
+  writeSnapshot(buffer: SnapshotBuffer): Uint8Array {
+    return encode(this, this._shapeDescriptors, buffer);
+  }
+
+  /** Reacquire body, joint and fixture wrappers after successful restoration. */
+  restoreSnapshot(snapshot: WorldSnapshot): void {
+    this._shapeDescriptors = decode(this, snapshot);
+    this._qHeader = null;
+    this._qGeneration = -1;
+    this.contactStream = new ContactStream(this);
+    this.refreshViews();
   }
 
   clear() {
@@ -1255,7 +1285,10 @@ export class World {
   }
 
   getDiagnosticContacts(): DiagnosticContactPoint[] {
-    if (!this.getDiagnosticsEnabled() || !this.world.collectContactDiagnostics) {
+    if (
+      !this.getDiagnosticsEnabled() ||
+      !this.world.collectContactDiagnostics
+    ) {
       return [];
     }
     const count = this.world.collectContactDiagnostics();
@@ -1364,7 +1397,10 @@ export class World {
   }
 
   getDiagnosticInertiaAxes(): DiagnosticInertiaAxes[] {
-    if (!this.getDiagnosticsEnabled() || !this.world.collectInertiaDiagnostics) {
+    if (
+      !this.getDiagnosticsEnabled() ||
+      !this.world.collectInertiaDiagnostics
+    ) {
       return [];
     }
     const count = this.world.collectInertiaDiagnostics();

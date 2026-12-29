@@ -327,6 +327,9 @@ export interface CppWorld {
   setHasKrb(v: boolean): void;
   setSpeculativeMargin(v: number): void;
   getSpeculativeMargin(): number;
+  snapshotView(): Uint8Array;
+  snapshotInput(size: number): Uint8Array;
+  restoreSnapshotInput(): boolean;
   clear(): void;
   step(): void;
   delete(): void;

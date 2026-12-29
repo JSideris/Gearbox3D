@@ -14,6 +14,8 @@ class Fixture;
 class Joint;
 
 class Body {
+    friend struct SnapshotArchive;
+    Body(World& w, int id, int index) : id(id), world(w), worldIndex(index) {}
 private:
     std::vector<Body*> contacts;
 

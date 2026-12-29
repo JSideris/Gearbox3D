@@ -129,6 +129,7 @@ struct BvhNode {
 
 // Contiguous-pool 3D Dynamic BVH with AVL tree rotations and mask/velocity SAH biasing.
 class Bvh {
+    friend struct SnapshotArchive;
 public:
     static constexpr int32_t NULL_NODE = BvhNode::NULL_NODE;
 

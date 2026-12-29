@@ -286,6 +286,9 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("setSpeculativeMargin", &World::setSpeculativeMargin)
         .function("getSpeculativeMargin", &World::getSpeculativeMargin)
         .function("clear", &World::clear)
+        .function("snapshotView", &World::snapshotView)
+        .function("snapshotInput", &World::snapshotInput)
+        .function("restoreSnapshotInput", &World::restoreSnapshotInput)
         .function("step", &World::step);
 }
 #endif

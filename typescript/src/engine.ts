@@ -1,5 +1,5 @@
 import { SHAPES, BODY_TYPES, QUERY_FLAGS, JOINT_TYPES } from "./constants.js";
-import { World } from "./world.js";
+import { World, type WorldSnapshot } from "./world.js";
 import type { WasmModule, CppWorld } from "./wasm-types.js";
 
 export type GearboxMode = "auto" | "mt" | "st";
@@ -125,6 +125,17 @@ export class Gearbox3D {
       this._module.wasmMemory?.buffer ||
       this._module.buffer;
     return buffer ? buffer.byteLength : 0;
+  }
+
+  createWorldFromSnapshot(snapshot: WorldSnapshot): World {
+    const world = this.createWorld();
+    try {
+      world.restoreSnapshot(snapshot);
+      return world;
+    } catch (error) {
+      world.destroy();
+      throw error;
+    }
   }
 
   createWorld(): World {

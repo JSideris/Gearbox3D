@@ -555,6 +555,7 @@ enum class PooledShapeKind : uint8_t {
 // Free-list handle pool so fixtures can reference arbitrary 3D geometry without
 // bloating the hot 24-float Fixture SoA rows.
 class ShapePool {
+    friend struct SnapshotArchive;
 public:
     struct Entry {
         PooledShapeKind kind = PooledShapeKind::NONE;
