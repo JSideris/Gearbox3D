@@ -230,18 +230,43 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
                 wing.localChordAxis = {chord["x"].as<float>(), chord["y"].as<float>(), chord["z"].as<float>()};
                 wing.localNormalAxis = {norm["x"].as<float>(), norm["y"].as<float>(), norm["z"].as<float>()};
                 wing.area = item["area"].as<float>();
-                emscripten::val polarVal = item["polar"];
-                if (!polarVal.isUndefined() && !polarVal.isNull()) {
-                    unsigned pLen = polarVal["length"].as<unsigned>();
-                    wing.polar.reserve(pLen);
-                    for (unsigned p = 0; p < pLen; ++p) {
-                        emscripten::val pt = polarVal[p];
-                        wing.polar.push_back({pt["alpha"].as<float>(), pt["cl"].as<float>(), pt["cd"].as<float>()});
+                const auto readPolar = [](emscripten::val value) {
+                    std::vector<PolarPoint3D> result;
+                    if (value.isUndefined() || value.isNull()) return result;
+                    const unsigned n = value["length"].as<unsigned>();
+                    result.reserve(n);
+                    for (unsigned p = 0; p < n; ++p) {
+                        auto pt = value[p];
+                        result.push_back({pt["alpha"].as<float>(), pt["cl"].as<float>(), pt["cd"].as<float>(),
+                                          pt["cm"].isUndefined() ? 0.f : pt["cm"].as<float>()});
+                    }
+                    return result;
+                };
+                wing.polar = readPolar(item["polar"]);
+                if (!item["id"].isUndefined()) wing.id = item["id"].as<int>();
+                if (!item["deflection"].isUndefined()) wing.deflection = item["deflection"].as<float>();
+                if (!item["chordLength"].isUndefined()) wing.chordLength = item["chordLength"].as<float>();
+                wing.hingeOrigin = item["hingeOrigin"].isUndefined() ? wing.localCenter : item["hingeOrigin"].as<Vec3>();
+                if (!item["hingeAxis"].isUndefined()) wing.hingeAxis = item["hingeAxis"].as<Vec3>();
+                auto rows = item["flapPolars"];
+                if (!rows.isUndefined()) {
+                    unsigned count = rows["length"].as<unsigned>();
+                    wing.flapPolars.reserve(count);
+                    for (unsigned r = 0; r < count; ++r) {
+                        auto row = rows[r];
+                        wing.flapPolars.push_back({row["deflection"].as<float>(), readPolar(row["polar"])});
                     }
                 }
                 wings.push_back(std::move(wing));
             }
             return w.setLiftingSurfaces(bodyId, wings);
+        }))
+        .function("setSurfaceDeflection", &World::setSurfaceDeflection)
+        .function("getSurfaceDeflection", &World::getSurfaceDeflection)
+        .function("getSurfaceLoadView", emscripten::optional_override([](World& w) {
+            auto& rows = w.loadReports.surfaces;
+            return emscripten::val(emscripten::typed_memory_view(
+                rows.size() * sizeof(SurfaceLoad), reinterpret_cast<uint8_t*>(rows.data())));
         }))
         .function("disableAerodynamics", &World::disableAerodynamics)
         .function("createForceField", &World::createForceField)

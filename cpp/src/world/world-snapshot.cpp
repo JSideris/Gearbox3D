@@ -6,7 +6,7 @@
 
 namespace {
 constexpr uint32_t magic = 0x53334247; // GB3S
-constexpr uint32_t version = 6;
+constexpr uint32_t version = 7;
 constexpr size_t header = 16;
 uint32_t checksum(const std::vector<uint8_t>& bytes) {
     uint32_t hash = 2166136261u;
@@ -369,6 +369,13 @@ struct SnapshotArchive {
                 for (auto& s : f.liftingSurfaces) {
                     io(s.localCenter,s.localChordAxis,s.localNormalAxis,s.area);
                     vec(s.polar);
+                    io(s.id,s.hingeOrigin,s.hingeAxis,s.chordLength,s.deflection);
+                    auto m = count(s.flapPolars.size(), UINT32_MAX, 8);
+                    if (reading()) s.flapPolars.resize(m);
+                    for (auto& row : s.flapPolars) {
+                        io(row.deflection);
+                        vec(row.polar);
+                    }
                 }
             }
         }

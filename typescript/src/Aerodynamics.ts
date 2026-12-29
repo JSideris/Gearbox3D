@@ -26,9 +26,30 @@ export interface PolarPoint3D {
   alpha: number;
   cl: number;
   cd: number;
+  /** Intrinsic moment coefficient about chord × normal. */
+  cm?: number;
+}
+
+export interface FlapPolar3D {
+  deflection: number;
+  polar: PolarPoint3D[];
+}
+
+export interface SurfaceDeflection {
+  id: number;
+  angle: number;
 }
 
 export interface LiftingSurface3D {
+  /** Stable within one body. Defaults to the list index. */
+  id?: number;
+  /** Body-local hinge. Defaults to the center and neutral span. */
+  hingeOrigin?: Vec3Like;
+  hingeAxis?: Vec3Like;
+  chordLength?: number;
+  deflection?: number;
+  /** Optional fixed-geometry flap model, ordered by increasing deflection. */
+  flapPolars?: FlapPolar3D[];
   localCenter: Vec3Like;
   localChordAxis: Vec3Like;
   localNormalAxis: Vec3Like;

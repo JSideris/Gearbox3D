@@ -120,6 +120,7 @@ void World::step() {
     eventData.clear();
     contactReports.clear();
     loadReports.rows.clear();
+    loadReports.surfaces.clear();
 
     const float subStepDt = timeStep / static_cast<float>(velocitySubSteps);
     for (int s = 0; s < velocitySubSteps; ++s) {

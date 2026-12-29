@@ -103,35 +103,43 @@ float estimateProjectedArea(const Body& body, const Vec3& flowDir) {
     return area;
 }
 
-void samplePolar(const std::vector<PolarPoint3D>& polar, float alpha, float& outCl, float& outCd) {
+PolarPoint3D interpolate(const PolarPoint3D& a, const PolarPoint3D& b, float t) {
+    return {0, a.cl + (b.cl - a.cl) * t, a.cd + (b.cd - a.cd) * t, a.cm + (b.cm - a.cm) * t};
+}
+
+PolarPoint3D samplePolar(const std::vector<PolarPoint3D>& polar, float alpha) {
     if (polar.empty()) {
-        // Thin-airfoil analytical fallback
-        outCl = std::sin(2.0f * alpha);
         float s = std::sin(alpha);
-        outCd = 0.02f + 1.2f * s * s;
-        return;
+        return {alpha, std::sin(2.0f * alpha), 0.02f + 1.2f * s * s, 0};
     }
-    if (alpha <= polar.front().alpha) {
-        outCl = polar.front().cl;
-        outCd = polar.front().cd;
-        return;
+    auto upper = std::lower_bound(polar.begin(), polar.end(), alpha,
+        [](const auto& pt, float x) { return pt.alpha < x; });
+    if (upper == polar.begin()) return polar.front();
+    if (upper == polar.end()) return polar.back();
+    const auto& a = *(upper - 1);
+    return interpolate(a, *upper, (alpha - a.alpha) / (upper->alpha - a.alpha));
+}
+
+PolarPoint3D coefficients(const LiftingSurface3D& wing, float alpha) {
+    const auto& rows = wing.flapPolars;
+    if (rows.empty()) return samplePolar(wing.polar, alpha);
+    auto upper = std::lower_bound(rows.begin(), rows.end(), wing.deflection,
+        [](const auto& row, float x) { return row.deflection < x; });
+    if (upper == rows.begin()) return samplePolar(rows.front().polar, alpha);
+    if (upper == rows.end()) return samplePolar(rows.back().polar, alpha);
+    const auto& a = *(upper - 1);
+    return interpolate(samplePolar(a.polar, alpha), samplePolar(upper->polar, alpha),
+                       (wing.deflection - a.deflection) / (upper->deflection - a.deflection));
+}
+
+bool validPolar(const std::vector<PolarPoint3D>& polar) {
+    float last = -INFINITY;
+    for (const auto& p : polar) {
+        if (!std::isfinite(p.alpha) || p.alpha <= last || !std::isfinite(p.cl) ||
+            !std::isfinite(p.cd) || !std::isfinite(p.cm)) return false;
+        last = p.alpha;
     }
-    if (alpha >= polar.back().alpha) {
-        outCl = polar.back().cl;
-        outCd = polar.back().cd;
-        return;
-    }
-    for (size_t i = 0; i + 1 < polar.size(); ++i) {
-        if (alpha >= polar[i].alpha && alpha <= polar[i + 1].alpha) {
-            float span = polar[i + 1].alpha - polar[i].alpha;
-            float t = (span > 1e-6f) ? ((alpha - polar[i].alpha) / span) : 0.0f;
-            outCl = polar[i].cl + (polar[i + 1].cl - polar[i].cl) * t;
-            outCd = polar[i].cd + (polar[i + 1].cd - polar[i].cd) * t;
-            return;
-        }
-    }
-    outCl = polar.back().cl;
-    outCd = polar.back().cd;
+    return true;
 }
 
 } // namespace
@@ -184,10 +192,52 @@ bool World::setDragSurfaces(int bodyId, float cd, const std::vector<DragSurface3
 bool World::setLiftingSurfaces(int bodyId, const std::vector<LiftingSurface3D>& wings) {
     Body* b = getBody(bodyId);
     if (!b || b->type != ObjectType::DYNAMIC_OBJECT) return false;
+    auto prepared = wings;
+    for (auto& wing : prepared) {
+        if (wing.id == -1) wing.id = int(&wing - prepared.data());
+        if (wing.id < 0 || !std::isfinite(wing.area) || wing.area < 0 ||
+            !std::isfinite(wing.chordLength) || wing.chordLength <= 0 ||
+            !std::isfinite(wing.deflection) || !std::isfinite(wing.localCenter.magnitudeSquared()) ||
+            !std::isfinite(wing.hingeOrigin.magnitudeSquared()) || !validPolar(wing.polar)) return false;
+        for (const auto& other : prepared) if (&other != &wing && other.id == wing.id) return false;
+        Vec3 span = wing.localChordAxis.cross(wing.localNormalAxis);
+        if (!std::isfinite(span.magnitudeSquared()) || span.magnitudeSquared() <= 1e-12f) return false;
+        if (wing.hingeAxis.magnitudeSquared() == 0) wing.hingeAxis = span;
+        if (!std::isfinite(wing.hingeAxis.magnitudeSquared()) || wing.hingeAxis.magnitudeSquared() <= 1e-12f)
+            return false;
+        wing.hingeAxis.normalize();
+        float last = -INFINITY;
+        for (const auto& row : wing.flapPolars) {
+            if (!std::isfinite(row.deflection) || row.deflection <= last ||
+                row.polar.empty() || !validPolar(row.polar)) return false;
+            last = row.deflection;
+        }
+    }
     BodyAerodynamics3D& cfg = aeroBodies[b];
-    cfg.liftingSurfaces = wings;
+    cfg.liftingSurfaces = std::move(prepared);
     liveBodyIntData[GET_BODY_IDATA_INDEX(b->worldIndex, BODY_IDATA_FLAGS)] |= HAS_AERODYNAMICS;
     return true;
+}
+
+float World::getSurfaceDeflection(int bodyId, int id) const {
+    const auto it = aeroBodies.find(getBody(bodyId));
+    if (it != aeroBodies.end())
+        for (const auto& wing : it->second.liftingSurfaces)
+            if (wing.id == id) return wing.deflection;
+    return NAN;
+}
+
+bool World::setSurfaceDeflection(int bodyId, int id, float angle) {
+    auto* body = getBody(bodyId);
+    auto it = aeroBodies.find(body);
+    if (it == aeroBodies.end() || !std::isfinite(angle)) return false;
+    for (auto& wing : it->second.liftingSurfaces) {
+        if (wing.id != id) continue;
+        if (wing.deflection != angle && body->isEnabled()) body->wakeUp();
+        wing.deflection = angle;
+        return true;
+    }
+    return false;
 }
 
 void World::disableAerodynamics(int bodyId) {
@@ -315,10 +365,19 @@ void World::_applyAerodynamics(float dt) {
         // 3. Explicit 3D LiftingSurface3D wings with angle-of-attack polars
         for (const auto& wing : cfg.liftingSurfaces) {
             if (wing.area <= 0.0f) continue;
-            Vec3 r = bodyQ.rotate(wing.localCenter);
+            // Flap polars describe a fixed parent wing. All-moving panels
+            // rotate about their hinge from neutral, never incrementally.
+            Vec3 center = wing.localCenter, chordAxis = wing.localChordAxis, normalAxis = wing.localNormalAxis;
+            if (wing.deflection != 0 && wing.flapPolars.empty()) {
+                const Quat rotation = Quat::fromAxisAngle(wing.hingeAxis, wing.deflection);
+                center = wing.hingeOrigin + rotation.rotate(center - wing.hingeOrigin);
+                chordAxis = rotation.rotate(chordAxis);
+                normalAxis = rotation.rotate(normalAxis);
+            }
+            Vec3 r = bodyQ.rotate(center);
             Vec3 worldPos = bodyPos + r;
-            Vec3 chord = bodyQ.rotate(wing.localChordAxis).normalized();
-            Vec3 rawNormal = bodyQ.rotate(wing.localNormalAxis).normalized();
+            Vec3 chord = bodyQ.rotate(chordAxis).normalized();
+            Vec3 rawNormal = bodyQ.rotate(normalAxis).normalized();
             Vec3 span = chord.cross(rawNormal);
             float spanLen = span.magnitude();
             if (spanLen < 1e-6f) continue;
@@ -339,8 +398,8 @@ void World::_applyAerodynamics(float dt) {
             float vNormal = vRel.dot(normal);
             float alpha = std::atan2(-vNormal, vChord);
 
-            float cl = 0.0f, cd = 0.0f;
-            samplePolar(wing.polar, alpha, cl, cd);
+            const auto polar = coefficients(wing, alpha);
+            const float cl = polar.cl, cd = polar.cd;
 
             Vec3 dragDir = -vRel * (1.0f / speed);
             // Smooth continuous lift axis: span x vRel = vChord * normal - vNormal * chord
@@ -360,8 +419,8 @@ void World::_applyAerodynamics(float dt) {
             float dragMag = std::min(qDrag * std::max(0.0f, cd), maxDrag);
 
             float liftMag = 0.0f;
+            const float qLift = 0.5f * rho * (liftLen * liftLen) * wing.area;
             if (liftLen > 1e-6f) {
-                float qLift = 0.5f * rho * (liftLen * liftLen) * wing.area;
                 float maxLift = effectiveMassCap(liftDir, 0.45f);
                 liftMag = std::clamp(qLift * cl, -maxLift, maxLift);
             }
@@ -370,11 +429,17 @@ void World::_applyAerodynamics(float dt) {
             Vec3 dragF = dragDir * dragMag;
             Vec3 F = liftF + dragF;
             b->applyForce(F);
-            b->applyTorque(r.cross(F));
+            const Vec3 pitch = span * (polar.cm * qLift * wing.chordLength);
+            b->applyTorque(r.cross(F) + pitch);
             if (loadReports.enabled) {
-                const int surfaceId = int(&wing - cfg.liftingSurfaces.data());
-                loadReports.append(LoadKind::Lift, b->id, worldPos, liftF * dt, {}, dt, -1, -1, -1, surfaceId);
-                loadReports.append(LoadKind::AeroDrag, b->id, worldPos, dragF * dt, {}, dt, -1, -1, -1, surfaceId);
+                loadReports.append(LoadKind::Lift, b->id, worldPos, liftF * dt, pitch * dt, dt, -1, -1, -1, wing.id);
+                loadReports.append(LoadKind::AeroDrag, b->id, worldPos, dragF * dt, {}, dt, -1, -1, -1, wing.id);
+                const Vec3 arm = bodyQ.rotate(center - wing.hingeOrigin);
+                const float moment = (arm.cross(F) + pitch).dot(bodyQ.rotate(wing.hingeAxis));
+                const bool limited = liftMag != qLift * cl || dragMag != qDrag * std::max(0.f, cd);
+                loadReports.surfaces.push_back({b->id, wing.id, loadReports.substep, limited,
+                    loadReports.timeOffset, dt, wing.deflection, alpha, .5f * rho * speed * speed, moment,
+                    worldPos, liftF, dragF, bodyQ.inverseRotate(-vRel), pitch});
             }
             if (diagnosticsEnabled) {
                 pushAeroDiag(b->id, 2, worldPos, liftF, dragF, vRel, alpha, cl, cd, wing.area);

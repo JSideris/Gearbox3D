@@ -67,6 +67,7 @@ void World::syncDefragmentedIds() {
         load.bodyId = remapPair(tempBodyIdMap, load.bodyId);
         load.fixtureId = remapPair(tempFixtureIdMap, load.fixtureId);
     };
+    for (auto& row : loadReports.surfaces) row.bodyId = remapPair(tempBodyIdMap, row.bodyId);
     for (auto& row : loadReports.rows) remapLoad(row);
     for (auto& load : loadReports.pending) remapLoad(load);
 

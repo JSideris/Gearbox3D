@@ -27,6 +27,12 @@ struct PolarPoint3D {
     float alpha = 0.0f; // Angle of attack (radians)
     float cl = 0.0f;    // Lift coefficient
     float cd = 0.0f;    // Drag coefficient
+    float cm = 0.0f;    // Pitch coefficient about positive span
+};
+
+struct FlapPolar3D {
+    float deflection;
+    std::vector<PolarPoint3D> polar;
 };
 
 struct LiftingSurface3D {
@@ -35,6 +41,12 @@ struct LiftingSurface3D {
     Vec3 localNormalAxis;
     float area = 0.0f;
     std::vector<PolarPoint3D> polar;
+    int id = -1; // Implicit IDs use the index in the setup list.
+    Vec3 hingeOrigin = localCenter;
+    Vec3 hingeAxis{}; // Unspecified axis defaults to the neutral span.
+    float chordLength = 1;
+    float deflection = 0;
+    std::vector<FlapPolar3D> flapPolars; // Fixed geometry when present.
 };
 
 struct BodyAerodynamics3D {

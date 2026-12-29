@@ -262,6 +262,9 @@ export interface CppWorld {
     surfaces: any[],
     shear: number,
   ): boolean;
+  getSurfaceLoadView(): Uint8Array;
+  getSurfaceDeflection(bodyId: number, id: number): number;
+  setSurfaceDeflection(bodyId: number, id: number, angle: number): boolean;
   setLiftingSurfaces(bodyId: number, wings: any[]): boolean;
   disableAerodynamics(bodyId: number): void;
 

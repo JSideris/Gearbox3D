@@ -302,6 +302,8 @@ public:
     bool setAutomaticDrag(int bodyId, float cd, float referenceArea = 0.0f, float shear = 0.0f);
     bool setDragSurfaces(int bodyId, float cd, const std::vector<DragSurface3D>& surfaces, float shear = 0.0f);
     bool setLiftingSurfaces(int bodyId, const std::vector<LiftingSurface3D>& wings);
+    bool setSurfaceDeflection(int bodyId, int id, float angle);
+    float getSurfaceDeflection(int bodyId, int id) const;
     void disableAerodynamics(int bodyId);
 
     int createForceField(const ForceFieldDef& def);

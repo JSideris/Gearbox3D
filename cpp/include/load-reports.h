@@ -32,7 +32,16 @@ struct PendingLoad {
     Vec3 offset, value;
 };
 
+// SurfaceLoad.ts mirrors this packed layout. Body-local airflow, world-space forces.
+struct SurfaceLoad {
+    int32_t bodyId, surfaceId, substep, limited;
+    float timeOffset, duration, deflection, alpha, dynamicPressure, hingeMoment;
+    Vec3 point, liftForce, dragForce, localAirflow, intrinsicMoment;
+};
+static_assert(sizeof(SurfaceLoad) == 25 * 4, "Update SurfaceLoad.ts when changing the row layout");
+
 struct LoadReports {
+    std::vector<SurfaceLoad> surfaces;
     bool enabled = false;
     bool sampling = false;
     int substep = 0;
@@ -41,7 +50,7 @@ struct LoadReports {
     std::vector<PendingLoad> pending;
     size_t count() const { return rows.size(); }
     const LoadRecord& row(size_t i) const { return rows[i]; }
-    void clear() { rows.clear(); pending.clear(); }
+    void clear() { rows.clear(); surfaces.clear(); pending.clear(); }
     void discardBody(int id);
     void emitPending(World& world, float dt);
     void append(LoadKind kind, int bodyId, Vec3 point, Vec3 linearImpulse,

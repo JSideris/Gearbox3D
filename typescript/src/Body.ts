@@ -4,6 +4,7 @@ import type {
   AerodynamicsOptions,
   DragSurface3D,
   LiftingSurface3D,
+  SurfaceDeflection,
 } from "./Aerodynamics.js";
 import {
   BODY_TYPE_OFFSET,
@@ -635,9 +636,57 @@ export class Body {
   }
 
   setLiftingSurfaces(wings: LiftingSurface3D[]) {
-    if (!this.world.world.setLiftingSurfaces(this.internalId, wings)) {
-      throw new TypeError("Lifting surfaces require a dynamic body");
+    for (const wing of wings) {
+      if (wing.id !== undefined) this.validateSurfaceId(wing.id);
+      if (
+        wing.hingeAxis &&
+        Math.hypot(wing.hingeAxis.x, wing.hingeAxis.y, wing.hingeAxis.z) === 0
+      )
+        throw new RangeError("Hinge axis must be nonzero");
     }
+    if (!this.world.world.setLiftingSurfaces(this.internalId, wings)) {
+      throw new TypeError(
+        "Lifting surfaces require a dynamic body, unique IDs, valid geometry and ordered polars",
+      );
+    }
+  }
+
+  private validateSurfaceId(id: number) {
+    if (!Number.isInteger(id) || id < 0 || id > 0x7fffffff)
+      throw new RangeError("Invalid surface ID");
+  }
+
+  getSurfaceDeflection(id: number) {
+    this.validateSurfaceId(id);
+    const angle = this.world.world.getSurfaceDeflection(this.internalId, id);
+    if (!Number.isFinite(angle)) throw new RangeError("Unknown surface ID");
+    return angle;
+  }
+
+  /** Set an achieved angle in radians without replacing the wing or its polars. */
+  setSurfaceDeflection(id: number, angle: number) {
+    this.validateSurfaceId(id);
+    if (
+      !Number.isFinite(Math.fround(angle)) ||
+      !this.world.world.setSurfaceDeflection(this.internalId, id, angle)
+    )
+      throw new RangeError("Unknown surface ID or non-finite angle");
+  }
+
+  /** Validate the whole batch before updating any surface. Last command wins. */
+  setSurfaceDeflections(commands: readonly SurfaceDeflection[]) {
+    for (const { id, angle } of commands) {
+      this.getSurfaceDeflection(id);
+      if (!Number.isFinite(Math.fround(angle)))
+        throw new RangeError("Invalid deflection");
+    }
+    for (const { id, angle } of commands) this.setSurfaceDeflection(id, angle);
+  }
+
+  getSurfaceLoads() {
+    return this.world
+      .getSurfaceLoads()
+      .filter((row) => row.internalBodyId === this.internalId);
   }
 
   setBuoyancy(options: true | BuoyancyOptions = true) {

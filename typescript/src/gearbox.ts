@@ -4,6 +4,8 @@ export type {
   AirGridOptions,
   DragSurface3D,
   PolarPoint3D,
+  FlapPolar3D,
+  SurfaceDeflection,
   LiftingSurface3D,
   AerodynamicsOptions,
 } from "./Aerodynamics.js";
@@ -12,6 +14,7 @@ export * from "./ForceField.js";
 export * from "./constants.js";
 export * from "./types.js";
 export * from "./BufferAccessor.js";
+export { SurfaceLoad } from "./SurfaceLoad.js";
 export { Load, type LoadSource, type LoadKind } from "./Load.js";
 export { Contact } from "./Contact.js";
 export * from "./Body.js";

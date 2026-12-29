@@ -55,7 +55,7 @@ bool Body::setMassProperties(float mass, Vec3 offset, SymMat3 inertia) {
         for (const auto& s : aero->second.dragSurfaces)
             if (!finiteVector(s.localCenter - offset)) return false;
         for (const auto& s : aero->second.liftingSurfaces)
-            if (!finiteVector(s.localCenter - offset)) return false;
+            if (!finiteVector(s.localCenter - offset) || !finiteVector(s.hingeOrigin - offset)) return false;
     }
     for (auto* f : fixtures) if (!finiteVector(f->getLocalPosition() - offset)) return false;
     for (auto* j : joints) {
@@ -90,7 +90,10 @@ bool Body::setMassProperties(float mass, Vec3 offset, SymMat3 inertia) {
     }
     if (aero != world.aeroBodies.end()) {
         for (auto& s : aero->second.dragSurfaces) s.localCenter -= offset;
-        for (auto& s : aero->second.liftingSurfaces) s.localCenter -= offset;
+        for (auto& s : aero->second.liftingSurfaces) {
+            s.localCenter -= offset;
+            s.hingeOrigin -= offset;
+        }
     }
     for (auto* j : joints) {
         if (j->getType() != JointType::GEAR) {

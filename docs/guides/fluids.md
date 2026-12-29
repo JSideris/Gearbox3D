@@ -116,6 +116,72 @@ if (!(wing.x > 4.0 && wing.y > 8.5)) {
 world.destroy();
 ```
 
+## Moving control surfaces
+
+Give each panel a unique nonnegative 32-bit signed `id` within its body. Omitted
+IDs default to the index in the setup list. Coordinates are body-local. Positive
+deflection follows the right-hand rule around `hingeAxis`, which defaults
+to the neutral span (chord × normal). The center rotates around `hingeOrigin`,
+which defaults to `localCenter`. The neutral geometry and polar remain in memory.
+
+```ts exec
+import gearbox from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.setGravity(0, 0, 0);
+world.setAir({ density: 1 });
+world.setLoadReportingEnabled(true);
+const plane = world.createBody({
+  shape: gearbox.shapes.SPHERE, radius: 1, mass: 100, vx: 20,
+});
+plane.setLiftingSurfaces([{
+  id: 42, area: 1,
+  localCenter: { x: -2, y: 0, z: 0 },
+  localChordAxis: { x: 1, y: 0, z: 0 },
+  localNormalAxis: { x: 0, y: 1, z: 0 },
+  hingeOrigin: { x: -1, y: 0, z: 0 },
+  hingeAxis: { x: 0, y: 0, z: 1 },
+  polar: [{alpha: -0.2, cl: -1, cd: 0.02}, {alpha: 0.2, cl: 1, cd: 0.02}],
+}]);
+plane.setSurfaceDeflection(42, 0.1);
+world.step();
+const tail = plane.getSurfaceLoads()[0];
+if (Math.abs(tail.liftForce.y - 100) > 0.001 || tail.hingeMoment >= 0)
+  throw new Error("Check tail load and hinge direction");
+world.destroy();
+```
+
+- Set the achieved angle in radians, including any trim or actuator limits.
+  `setSurfaceDeflections([{ id: 42, angle: 0.1 }])` validates every command
+  before applying any. The last command for an ID wins. Read the angle with
+  `getSurfaceDeflection(id)`. Snapshots preserve neutral geometry and deflection.
+- For a partial flap, supply `flapPolars` as a list of `{ deflection, polar }`
+  rows in increasing deflection order. The parent wing stays fixed. Each
+  row is sampled at the current angle of attack, then interpolated between
+  deflections. Polar points must increase in `alpha`. Both dimensions clamp
+  to their endpoint values. Include a neutral row since this table supersedes
+  the base polar. Pass an empty list to `setLiftingSurfaces` to remove all wings.
+- Optional `cm` coefficients add a pitching couple about the positive span.
+  Moment equals dynamic pressure based on flow perpendicular to span times
+  area, `chordLength` (default 1 m) and `cm`. The couple is independent of
+  force limiting. `limited` reports lift or drag clipping.
+- `world.getSurfaceLoads()` reuses rows for each active panel and velocity
+  substep. A sleeping or excluded body, vacuum or negligible relative flow
+  produces no row. `body.getSurfaceLoads()` filters those same views. Copy
+  data before stepping, mutating or restoring the world.
+- `localAirflow` is air velocity relative to the moving center in body axes.
+  `dynamicPressure` uses the full relative speed in Pa. Lift and drag are
+  applied world-space forces in N. `hingeMoment` is an estimate in N·m
+  projected onto the hinge axis using the applied forces and intrinsic couple.
+  It does not model pressure distribution or actuator dynamics.
+- These values describe the same physical loads recorded by `world.getLoads()`.
+  Count each impulse once. The lift row includes the intrinsic pitching impulse.
+  Avoid also assigning the panel's drag area to an automatic drag model.
+
+Run `node examples/control-surfaces.mjs` for elevator, differential roll,
+rudder and replay checks.
+
 ## Defaults & Units
 
 - `setWater`: `normal = (0, 1, 0)`, `density = 1000` kg/m³ (fresh water), `drag = true`, `velocity = (0, 0, 0)` m/s.

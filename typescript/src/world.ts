@@ -21,6 +21,7 @@ import {
   SHAPES,
 } from "./constants.js";
 import { BufferView } from "./BufferAccessor.js";
+import { SurfaceLoadStream } from "./SurfaceLoad.js";
 import { Load, LoadStream } from "./Load.js";
 import { Contact, ContactStream } from "./Contact.js";
 import { Body } from "./Body.js";
@@ -106,6 +107,7 @@ export class World {
   private _batchInput: Float32Array = new Float32Array(0);
   private _batchExclude: Int32Array = new Int32Array(0);
 
+  private surfaceLoadStream = new SurfaceLoadStream(this);
   private loadStream = new LoadStream(this);
   private loadReporting = false;
   private contactStream = new ContactStream(this);
@@ -253,6 +255,7 @@ export class World {
     this._qHeader = null;
     this._qGeneration = -1;
     this.contactStream = new ContactStream(this);
+    this.surfaceLoadStream = new SurfaceLoadStream(this);
     this.loadStream = new LoadStream(this);
     this.loadReporting = this.world.getLoadReportingEnabled();
     this.refreshViews();
@@ -1292,6 +1295,11 @@ export class World {
       ny: r[5],
       nz: r[6],
     };
+  }
+
+  /** Reusable applied aerodynamic samples for the most recent step. */
+  getSurfaceLoads() {
+    return this.surfaceLoadStream.read();
   }
 
   /** Enable before applying loads. Samples are replaced on each step. */
