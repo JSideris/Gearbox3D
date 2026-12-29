@@ -21,6 +21,7 @@ import {
   SHAPES,
 } from "./constants.js";
 import { BufferView } from "./BufferAccessor.js";
+import { Load, LoadStream } from "./Load.js";
 import { Contact, ContactStream } from "./Contact.js";
 import { Body } from "./Body.js";
 import { Fixture } from "./Fixture.js";
@@ -103,6 +104,8 @@ export class World {
   private _batchInput: Float32Array = new Float32Array(0);
   private _batchExclude: Int32Array = new Int32Array(0);
 
+  private loadStream = new LoadStream(this);
+  private loadReporting = false;
   private contactStream = new ContactStream(this);
   /** One callback per resolved point with positive normal impulse. Enable reporting first. */
   onContactImpulse?: (contact: Contact) => void;
@@ -248,6 +251,8 @@ export class World {
     this._qHeader = null;
     this._qGeneration = -1;
     this.contactStream = new ContactStream(this);
+    this.loadStream = new LoadStream(this);
+    this.loadReporting = this.world.getLoadReportingEnabled();
     this.refreshViews();
   }
 
@@ -1222,6 +1227,21 @@ export class World {
       ny: r[5],
       nz: r[6],
     };
+  }
+
+  /** Enable before applying loads. Samples are replaced on each step. */
+  setLoadReportingEnabled(enabled: boolean) {
+    this.world.setLoadReportingEnabled(enabled);
+    this.loadReporting = enabled;
+  }
+
+  getLoadReportingEnabled() {
+    return this.loadReporting;
+  }
+
+  /** Reusable per-receiver samples for the most recent step. */
+  getLoads(): readonly Load[] {
+    return this.loadStream.read();
   }
 
   setContactReportingEnabled(enabled: boolean) {

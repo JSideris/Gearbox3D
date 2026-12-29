@@ -42,6 +42,8 @@ void World::updateJointId(int oldId, int newId) {
     if (it != jointsMap.end()) {
         std::unique_ptr<Joint> j = std::move(it->second);
         jointsMap.erase(it);
+        for (auto& row : loadReports.rows)
+            if (row.jointId == oldId) row.jointId = newId;
         j->id = newId;
         jointsMap[newId] = std::move(j);
     }
@@ -60,6 +62,13 @@ void World::syncDefragmentedIds() {
             ids[i+2] = remapPair(tempFixtureIdMap, ids[i+2]);
         }
     }
+
+    auto remapLoad = [&](auto& load) {
+        load.bodyId = remapPair(tempBodyIdMap, load.bodyId);
+        load.fixtureId = remapPair(tempFixtureIdMap, load.fixtureId);
+    };
+    for (auto& row : loadReports.rows) remapLoad(row);
+    for (auto& load : loadReports.pending) remapLoad(load);
 
     if (!tempBodyIdMap.empty()) {
         if (!disabledPairs.empty()) {

@@ -119,10 +119,15 @@ void World::step() {
 
     eventData.clear();
     contactReports.clear();
+    loadReports.rows.clear();
 
     const float subStepDt = timeStep / static_cast<float>(velocitySubSteps);
     for (int s = 0; s < velocitySubSteps; ++s) {
         contactReports.substep = s;
+        if (loadReports.enabled) {
+            loadReports.substep = s;
+            loadReports.timeOffset = s * subStepDt;
+        }
         if (diagnosticsEnabled) {
             diagBuffers.clearFluidStepData();
         }
@@ -143,6 +148,7 @@ void World::step() {
         const bool sweep = hasCCD && maxCCDSubSteps > 0;
         float remaining = subStepDt;
         for (int pass = 0; ; ++pass) {
+            if (loadReports.enabled) loadReports.timeOffset = s * subStepDt + (subStepDt - remaining);
             _syncFixturesAndBvh();
             _doBroadPhase();
             _doNarrowPhase(remaining);
@@ -155,10 +161,13 @@ void World::step() {
         }
     }
 
+    loadReports.pending.clear();
     _doContactManagement();
 }
 
 void World::_integrateVelocitiesSubStep(float dt) {
+    // Field/fluid contributions have their own post-limit samples.
+    loadReports.sampling = true;
     // 1. Wake sleeping bodies with pending external forces/torques/impulses and sample force fields
     for (Body* body : bodiesList) {
         if (!body->isEnabled()) continue;
@@ -179,7 +188,12 @@ void World::_integrateVelocitiesSubStep(float dt) {
                 liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdx, BODY_FDATA_NTZ)] != 0.0f;
             if (hasInput) body->wakeUp();
         }
-        if (forceFields) forceFields->sample(*body);
+        if (loadReports.enabled && !body->isSleeping && body->type == ObjectType::DYNAMIC_OBJECT) {
+            const Vec3 impulse = gravity * (body->getMass() * body->getGravityScale() * dt);
+            if (impulse.magnitudeSquared() > 0)
+                loadReports.append(LoadKind::Gravity, body->id, body->getPosition(), impulse, {}, dt);
+        }
+        if (forceFields) forceFields->sample(*body, dt);
         if (!body->isSleeping && body->type != ObjectType::FIXED_OBJECT) {
             body->timeSinceWake += dt;
         }
@@ -188,6 +202,9 @@ void World::_integrateVelocitiesSubStep(float dt) {
     // 2. Fluid dynamics hooks (Buoyancy & Aerodynamics stubs)
     if (hasActiveBuoyancy) _applyBuoyancy(dt);
     if (!aeroBodies.empty()) _applyAerodynamics(dt);
+
+    loadReports.sampling = false;
+    if (loadReports.enabled) loadReports.emitPending(*this, dt);
 
     // 3. Apply discrete linear & angular impulses (SIMD-accelerated empty-block skip)
     const int bodyCount = static_cast<int>(bodiesList.size());
@@ -655,6 +672,10 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
     if (sweep && (!contactConstraints.empty() || !jointsMap.empty())) {
         dt = _earliestImpactTime(dt);
     }
+    if (loadReports.enabled) {
+        for (size_t idx = 0; idx < islandCount; ++idx)
+            for (const auto* c : islandScratch[idx].contacts) loadReports.contact(*c, dt);
+    }
     // Record each solved interval once, before position correction. The
     // final multipliers include the warm start and all PGS adjustments.
     // Resolve axes now since subsequent CCD splits can rotate the joint.
@@ -662,6 +683,7 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
         for (size_t idx = 0; idx < islandCount; ++idx) {
             for (Joint* j : islandScratch[idx].joints) {
                 const JointReaction impulse = j->intervalReaction();
+                if (loadReports.enabled) loadReports.joint(*j, impulse, dt);
                 j->stepReaction.linear += impulse.linear;
                 j->stepReaction.angular += impulse.angular;
             }

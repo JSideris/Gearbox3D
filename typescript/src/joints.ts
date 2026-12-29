@@ -34,6 +34,13 @@ export abstract class BaseJoint {
     return this.world.world.getJoint(this.internalId);
   }
 
+  /** Includes both receivers. Filter by body before summing reactions. */
+  getLoads() {
+    return this.world
+      .getLoads()
+      .filter((row) => row.internalJointId === this.internalId);
+  }
+
   getConnectedBodies(): Body[] {
     return this.bodyA === this.bodyB ? [this.bodyA] : [this.bodyA, this.bodyB];
   }

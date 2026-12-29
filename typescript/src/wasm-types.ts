@@ -296,6 +296,21 @@ export interface CppWorld {
 
   // Opt-in read-only diagnostics (optional so partial test mocks remain valid)
   setContactReportingEnabled(enabled: boolean): void;
+  setLoadReportingEnabled(enabled: boolean): void;
+  getLoadReportingEnabled(): boolean;
+  getLoadView(): Uint8Array;
+  recordAppliedLoad(
+    bodyId: number,
+    kind: number,
+    x: number,
+    y: number,
+    z: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    fixtureId: number,
+    sourceId: number,
+  ): void;
   getContactReportingEnabled(): boolean;
   getContactIntsView(): Int32Array;
   getContactFloatsView(): Float32Array;

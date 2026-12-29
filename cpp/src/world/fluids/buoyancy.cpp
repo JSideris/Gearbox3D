@@ -101,6 +101,7 @@ void World::_applyBuoyancy(float dt) {
 
         b->applyForce(Fb);
         b->applyTorque(Tb);
+        if (loadReports.enabled) loadReports.append(LoadKind::Buoyancy, b->id, sub.center, Fb * dt, {}, dt);
 
         // Hydrodynamic linear & angular drag (clamped to avoid single-step velocity reversal)
         float linDrag = cfg.linearDrag > 0.0f ? cfg.linearDrag : (water.drag ? 1.5f : 0.0f);
@@ -126,6 +127,7 @@ void World::_applyBuoyancy(float dt) {
                     b->applyForce(fDrag);
                     b->applyTorque(rCb.cross(fDrag));
                     dragForceApplied = fDrag;
+                    if (loadReports.enabled) loadReports.append(LoadKind::WaterDrag, b->id, sub.center, fDrag * dt, {}, dt);
                 }
             }
         }
@@ -140,6 +142,7 @@ void World::_applyBuoyancy(float dt) {
             SymMat3 worldI = Mat3::fromQuat(b->getOrientation()).transformSymMat3(localI);
             Vec3 tDrag = -(worldI * w) * k;
             b->applyTorque(tDrag);
+            if (loadReports.enabled) loadReports.append(LoadKind::WaterDrag, b->id, b->getPosition(), {}, tDrag * dt, dt);
         }
 
         if (diagnosticsEnabled) {

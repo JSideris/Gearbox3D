@@ -258,6 +258,7 @@ void World::_applyAerodynamics(float dt) {
                     dragMag = std::min(dragMag, maxForce);
                     Vec3 fDrag = -dir * dragMag;
                     b->applyForce(fDrag);
+                    if (loadReports.enabled) loadReports.append(LoadKind::AeroDrag, b->id, bodyPos, fDrag * dt, {}, dt);
                     if (diagnosticsEnabled) {
                         pushAeroDiag(b->id, 0, bodyPos, Vec3{}, fDrag, vRel, 0.0f, 0.0f, cfg.cd, area);
                     }
@@ -303,6 +304,8 @@ void World::_applyAerodynamics(float dt) {
                 }
                 b->applyForce(F);
                 b->applyTorque(r.cross(F));
+                if (loadReports.enabled) loadReports.append(LoadKind::AeroDrag, b->id, worldPos, F * dt, {}, dt,
+                    -1, -1, int(&panel - cfg.dragSurfaces.data()));
                 if (diagnosticsEnabled) {
                     pushAeroDiag(b->id, 1, worldPos, Vec3{}, F, vRel, 0.0f, 0.0f, cfg.cd, panel.area);
                 }
@@ -368,6 +371,11 @@ void World::_applyAerodynamics(float dt) {
             Vec3 F = liftF + dragF;
             b->applyForce(F);
             b->applyTorque(r.cross(F));
+            if (loadReports.enabled) {
+                const int surfaceId = int(&wing - cfg.liftingSurfaces.data());
+                loadReports.append(LoadKind::Lift, b->id, worldPos, liftF * dt, {}, dt, -1, -1, -1, surfaceId);
+                loadReports.append(LoadKind::AeroDrag, b->id, worldPos, dragF * dt, {}, dt, -1, -1, -1, surfaceId);
+            }
             if (diagnosticsEnabled) {
                 pushAeroDiag(b->id, 2, worldPos, liftF, dragF, vRel, alpha, cl, cd, wing.area);
             }

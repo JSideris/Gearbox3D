@@ -90,3 +90,68 @@ Queued forces and impulses accumulate into dedicated SoA columns (`NFX..NIAZ`) a
 ## Performance Implications
 
 Discrete impulse integration skips empty 4-body blocks with SIMD checks, so idle bodies pay near-zero cost. `ForceField`s evaluate directly inside C++ without JS per-body iteration overhead.
+
+## Reading physical loads
+
+Enable reporting **before** queuing any inputs. The stream preserves the
+source even when two forces cancel in the body's accumulators. For example,
+a thruster applying 60 N one metre from the center produces a 60 N·m moment.
+
+```ts
+world.setLoadReportingEnabled(true);
+craft.applyForceAtPoint(
+  { x: 0, y: 60, z: 0 },
+  { x: craft.x + 1, y: craft.y, z: craft.z },
+  { sourceId: 101, fixtureId: 11 },
+);
+world.step();
+let impulseY = 0;
+for (const load of world.getLoads()) {
+  if (load.kind === "force" && load.sourceId === 101) {
+    impulseY += load.linearImpulse.y;
+  }
+}
+```
+
+Run `node examples/load-reporting.mjs` from a built checkout to reproduce a
+pure couple, with a second simulation restored after queuing the inputs.
+
+- `applyForce`, `applyTorque`, `applyAngularImpulse` and `applyImpulse` accept
+  a final optional `{ sourceId, fixtureId }`. For `applyImpulse` supply all three
+  lever-arm coordinates before the options. A source ID is a nonnegative
+  signed 32-bit integer. Fixture attribution uses an external fixture ID
+  belonging to that body. It labels the sample without changing mass or force.
+- `applyForceAtPoint` takes a world-space point. The force and its initial
+  world-space offset from the center are held over the step. Recompute them
+  from local coordinates on subsequent steps for a rotating thruster.
+- Each row describes one receiver. Vectors use world axes. Linear impulse
+  is in N·s. Intrinsic angular impulse is in N·m·s. For a fixed origin O,
+  sum `angularImpulse + (point − O) × linearImpulse` once per row. At a
+  moving attachment use its position at the sample time. Gravity acts at
+  the mass center. The application owns distribution across parts.
+- `step` is the completed world step. `substep` starts at zero. `timeOffset`
+  and `duration` are seconds from step start and seconds of integration,
+  respectively. Discrete impulse and angular impulse rows have zero duration.
+  Gravity, fields, surface and queued forces integrate once per velocity
+  substep. Contacts and joints use each actual CCD interval. An exhausted CCD
+  budget can leave the last interval short. Divide summed impulse by the
+  outer step duration for mean load. Compare individual impact impulses
+  directly to shock limits.
+- Contact rows include both friction directions and the final normal
+  impulse. Joint rows include the final solver multipliers at each anchor,
+  including the warm start once. Both sides are emitted, including fixed
+  supports and both gear ports. Filter to the receiver before summing.
+  These rows already include the effects measured by contact reports and
+  reaction getters. Position correction, sleep, numerical velocity caps,
+  global damping and direct edits of raw buffers have no source rows.
+- `field` uses its field ID as `sourceId`. `lift` and `aeroDrag` record
+  post-limit forces. Drag panels use their zero-based panel index as
+  `sourceId`. Wing lift and drag share `surfaceId`. Body-level `buoyancy`
+  and `waterDrag` include the center of buoyancy and intrinsic drag couples.
+- `world.getLoads()` returns pooled live views over WASM memory. Native
+  buffers grow to peak demand without dropping rows. Body, fixture and
+  joint `getLoads()` methods allocate filtered arrays of those same views.
+  Read or copy individual values before another step, mutation, restore or
+  destruction. Snapshots retain reporting enablement and pending sources.
+  Restoring or cloning starts with empty output. Disabling clears attribution
+  and prior rows while leaving physical inputs intact.

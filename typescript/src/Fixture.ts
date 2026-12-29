@@ -95,6 +95,12 @@ export class Fixture {
     return this.body.world.world.getFixture(this.internalId);
   }
 
+  getLoads() {
+    return this.body.world
+      .getLoads()
+      .filter((row) => row.internalFixtureId === this.internalId);
+  }
+
   /** Filter the last step's live samples by internal fixture identity. */
   getContacts() {
     return this.body.world

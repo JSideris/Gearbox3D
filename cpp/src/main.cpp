@@ -257,6 +257,10 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("getBatchExcludeView", &World::getBatchExcludeView)
         .function("setContactReportingEnabled", &World::setContactReportingEnabled)
         .function("getContactReportingEnabled", &World::getContactReportingEnabled)
+        .function("setLoadReportingEnabled", &World::setLoadReportingEnabled)
+        .function("getLoadReportingEnabled", &World::getLoadReportingEnabled)
+        .function("getLoadView", &World::getLoadView)
+        .function("recordAppliedLoad", &World::recordAppliedLoad)
         .function("getContactIntsView", &World::getContactIntsView)
         .function("getContactFloatsView", &World::getContactFloatsView)
 

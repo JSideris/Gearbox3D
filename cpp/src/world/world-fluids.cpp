@@ -10,7 +10,7 @@
 #include "fixture.h"
 
 // --- Force Fields ---
-void ForceFieldRegistry::sample(Body& body) const {
+void ForceFieldRegistry::sample(Body& body, float dt) const {
     if (body.type != ObjectType::DYNAMIC_OBJECT || body.isSleeping) return;
     Vec3 p = body.getPosition();
     for (const auto& kv : fields) {
@@ -37,6 +37,9 @@ void ForceFieldRegistry::sample(Body& body) const {
             if (!matched) continue;
         }
         body.applyForce(f.fx, f.fy, f.fz);
+        if (body.world.loadReports.enabled)
+            body.world.loadReports.append(LoadKind::Field, body.id, p,
+                Vec3{f.fx, f.fy, f.fz} * dt, {}, dt, -1, -1, kv.first);
     }
 }
 

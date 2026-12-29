@@ -352,6 +352,8 @@ bool Body::wantsEvents() const { return (world.liveBodyIntData[GET_BODY_IDATA_IN
 
 void Body::applyForce(float fx, float fy, float fz) {
     if (!isEnabled()) return;
+    if (world.loadReports.enabled && !world.loadReports.sampling)
+        world.recordAppliedLoad(id, int(LoadKind::Force), fx,fy,fz, 0,0,0, -1, -1);
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NFX)] += fx;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NFY)] += fy;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NFZ)] += fz;
@@ -361,6 +363,8 @@ void Body::applyForce(const Vec3& force) { applyForce(force.x, force.y, force.z)
 
 void Body::applyTorque(float tx, float ty, float tz) {
     if (!isEnabled()) return;
+    if (world.loadReports.enabled && !world.loadReports.sampling)
+        world.recordAppliedLoad(id, int(LoadKind::Torque), tx,ty,tz, 0,0,0, -1, -1);
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NTX)] += tx;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NTY)] += ty;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NTZ)] += tz;
@@ -370,6 +374,8 @@ void Body::applyTorque(const Vec3& torque) { applyTorque(torque.x, torque.y, tor
 
 void Body::applyImpulse(float ix, float iy, float iz, float px, float py, float pz) {
     if (!isEnabled()) return;
+    if (world.loadReports.enabled && !world.loadReports.sampling)
+        world.recordAppliedLoad(id, int(LoadKind::Impulse), ix,iy,iz, px,py,pz, -1, -1);
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIX)] += ix;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIY)] += iy;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIZ)] += iz;
@@ -377,7 +383,11 @@ void Body::applyImpulse(float ix, float iy, float iz, float px, float py, float 
         Vec3 r{px, py, pz};
         Vec3 J{ix, iy, iz};
         Vec3 angJ = r.cross(J);
-        applyAngularImpulse(angJ.x, angJ.y, angJ.z);
+        // The point on the linear sample already represents this moment.
+        world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAX)] += angJ.x;
+        world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAY)] += angJ.y;
+        world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAZ)] += angJ.z;
+        wakeUp();
     } else {
         wakeUp();
     }
@@ -385,6 +395,8 @@ void Body::applyImpulse(float ix, float iy, float iz, float px, float py, float 
 
 void Body::applyAngularImpulse(float ix, float iy, float iz) {
     if (!isEnabled()) return;
+    if (world.loadReports.enabled && !world.loadReports.sampling)
+        world.recordAppliedLoad(id, int(LoadKind::AngularImpulse), ix,iy,iz, 0,0,0, -1, -1);
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAX)] += ix;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAY)] += iy;
     world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_NIAZ)] += iz;
@@ -407,6 +419,7 @@ void Body::setEnabled(bool enabled) {
     if (enabled == isEnabled()) return;
 
     // Drop queued loads at either boundary, including direct writes to the SoA.
+    world.loadReports.discardBody(id);
     for (int field = BODY_FDATA_NFX; field <= BODY_FDATA_NIAZ; ++field)
         world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, field)] = 0.0f;
 

@@ -108,6 +108,8 @@ void World::releaseFixtureSlot(Fixture* fixture) {
         }
         fixturesList.pop_back();
     }
+    for (auto& load : loadReports.pending)
+        if (load.fixtureId == fixture->id) load.fixtureId = -1;
     fixturesMap.erase(fixture->id);
     if (fixture->id >= 0 && fixture->id < static_cast<int>(_idToFixture.size())) {
         _idToFixture[fixture->id] = nullptr;
@@ -172,6 +174,7 @@ int World::removeObject(int id) {
     Body* body = itBody->second;
     int bIdx = body->worldIndex;
 
+    loadReports.discardBody(id);
     buoyantBodies.erase(body);
     hasActiveBuoyancy = water.density > 0.0f && !buoyantBodies.empty();
     aeroBodies.erase(body);
@@ -259,6 +262,7 @@ void World::clear() {
     std::fill(liveFixtureIntData.begin(), liveFixtureIntData.end(), 0);
     eventData.clear();
     contactReports.clear();
+    loadReports.clear();
     nextFixtureId = 1;
 }
 

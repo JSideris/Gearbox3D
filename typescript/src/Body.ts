@@ -1,3 +1,4 @@
+import type { LoadSource } from "./Load.js";
 import type { BuoyancyOptions, Submersion } from "./Buoyancy.js";
 import type {
   AerodynamicsOptions,
@@ -180,6 +181,12 @@ export class Body {
       MAX_BODIES,
       () => this.index,
     );
+  }
+
+  getLoads() {
+    return this.world
+      .getLoads()
+      .filter((row) => row.internalBodyId === this.internalId);
   }
 
   /** Filter the last step's live samples by internal body identity. */
@@ -672,42 +679,112 @@ export class Body {
     this.cppBody?.forceWakeUp();
   }
 
-  // Zero-copy queued forces, torques, and impulses (mirrors Gearbox2D)
-  applyForce(x: number, y: number, z: number) {
+  private recordLoad(
+    kind: number,
+    x: number,
+    y: number,
+    z: number,
+    source?: LoadSource,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) {
+    const id = source?.sourceId ?? -1;
+    if (
+      source?.sourceId !== undefined &&
+      (!Number.isInteger(id) || id < 0 || id > 0x7fffffff)
+    )
+      throw new RangeError(
+        "sourceId must be a nonnegative signed 32-bit integer",
+      );
+    let fixtureId = -1;
+    if (source?.fixtureId !== undefined) {
+      const fixture = this.world.fixturesById[source.fixtureId];
+      if (!fixture || fixture.body !== this)
+        throw new RangeError("Unknown fixture ID on this body");
+      fixtureId = fixture.internalId;
+    }
+    if (this.world.getLoadReportingEnabled())
+      this.world.world.recordAppliedLoad(
+        this.internalId,
+        kind,
+        x,
+        y,
+        z,
+        rx,
+        ry,
+        rz,
+        fixtureId,
+        id,
+      );
+  }
+
+  /** World force and world point. The initial world-space lever arm is held for one step. */
+  applyForceAtPoint(force: Vec3Like, point: Vec3Like, source?: LoadSource) {
     if (!this.isEnabled()) return;
+    const rx = point.x - this.x,
+      ry = point.y - this.y,
+      rz = point.z - this.z;
+    const { x, y, z } = force;
+    this.recordLoad(0, x, y, z, source, rx, ry, rz);
+    this.floats.add(BODY_NFX_OFFSET, x);
+    this.floats.add(BODY_NFY_OFFSET, y);
+    this.floats.add(BODY_NFZ_OFFSET, z);
+    this.floats.add(BODY_NTX_OFFSET, ry * z - rz * y);
+    this.floats.add(BODY_NTY_OFFSET, rz * x - rx * z);
+    this.floats.add(BODY_NTZ_OFFSET, rx * y - ry * x);
+    this.wakeUp();
+  }
+
+  // Zero-copy queued forces, torques, and impulses (mirrors Gearbox2D)
+  applyForce(x: number, y: number, z: number, source?: LoadSource) {
+    if (!this.isEnabled()) return;
+    if (source || this.world.getLoadReportingEnabled())
+      this.recordLoad(0, x, y, z, source);
     this.floats.add(BODY_NFX_OFFSET, x);
     this.floats.add(BODY_NFY_OFFSET, y);
     this.floats.add(BODY_NFZ_OFFSET, z);
     this.wakeUp();
   }
 
-  applyTorque(tx: number, ty: number, tz: number) {
+  applyTorque(tx: number, ty: number, tz: number, source?: LoadSource) {
     if (!this.isEnabled()) return;
+    if (source || this.world.getLoadReportingEnabled())
+      this.recordLoad(1, tx, ty, tz, source);
     this.floats.add(BODY_NTX_OFFSET, tx);
     this.floats.add(BODY_NTY_OFFSET, ty);
     this.floats.add(BODY_NTZ_OFFSET, tz);
     this.wakeUp();
   }
 
-  applyImpulse(x: number, y: number, z: number, px = 0, py = 0, pz = 0) {
+  applyImpulse(
+    x: number,
+    y: number,
+    z: number,
+    px = 0,
+    py = 0,
+    pz = 0,
+    source?: LoadSource,
+  ) {
     if (!this.isEnabled()) return;
+    if (source || this.world.getLoadReportingEnabled())
+      this.recordLoad(2, x, y, z, source, px, py, pz);
     this.floats.add(BODY_NIX_OFFSET, x);
     this.floats.add(BODY_NIY_OFFSET, y);
     this.floats.add(BODY_NIZ_OFFSET, z);
     if (px !== 0 || py !== 0 || pz !== 0) {
       // r x J
-      this.applyAngularImpulse(
-        py * z - pz * y,
-        pz * x - px * z,
-        px * y - py * x,
-      );
-    } else {
-      this.wakeUp();
+      this.floats.add(BODY_NIAX_OFFSET, py * z - pz * y);
+      this.floats.add(BODY_NIAY_OFFSET, pz * x - px * z);
+      this.floats.add(BODY_NIAZ_OFFSET, px * y - py * x);
     }
+    this.wakeUp();
   }
 
-  applyAngularImpulse(ix: number, iy: number, iz: number) {
+  applyAngularImpulse(ix: number, iy: number, iz: number, source?: LoadSource) {
     if (!this.isEnabled()) return;
+    if (source || this.world.getLoadReportingEnabled())
+      this.recordLoad(3, ix, iy, iz, source);
     this.floats.add(BODY_NIAX_OFFSET, ix);
     this.floats.add(BODY_NIAY_OFFSET, iy);
     this.floats.add(BODY_NIAZ_OFFSET, iz);

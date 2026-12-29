@@ -74,6 +74,12 @@ bool Body::setMassProperties(float mass, Vec3 offset, SymMat3 inertia) {
     store(BODY_FDATA_NTX, torque);
     store(BODY_FDATA_NIAX, angular);
 
+    // Match the rebased queued moments without moving their application points.
+    for (auto& load : world.loadReports.pending) {
+        if (load.bodyId == id && (load.kind == LoadKind::Force || load.kind == LoadKind::Impulse))
+            load.offset -= delta;
+    }
+
     // Buoyancy derives submersion from the shifted fixtures each step.
     for (auto* f : fixtures) {
         Vec3 p = f->getLocalPosition() - offset;

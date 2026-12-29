@@ -6,7 +6,7 @@
 
 namespace {
 constexpr uint32_t magic = 0x53334247; // GB3S
-constexpr uint32_t version = 3;
+constexpr uint32_t version = 5;
 constexpr size_t header = 16;
 uint32_t checksum(const std::vector<uint8_t>& bytes) {
     uint32_t hash = 2166136261u;
@@ -407,6 +407,14 @@ struct SnapshotArchive {
         pairMap(w.warmStartImpulses);
         vec(w.eventData);
         fluids(w);
+        io(w.loadReports.enabled);
+        vec(w.loadReports.pending);
+        if (reading()) for (const auto& p : w.loadReports.pending) {
+            auto* body = w.getBody(p.bodyId);
+            auto* fixture = w.getFixture(p.fixtureId);
+            if (!check(w.loadReports.enabled && body && unsigned(p.kind) <= unsigned(LoadKind::AngularImpulse) &&
+                       (p.fixtureId == -1 || (fixture && fixture->body == body)))) return false;
+        }
         return ok && pos == bytes.size();
     }
 };

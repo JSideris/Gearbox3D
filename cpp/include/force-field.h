@@ -39,5 +39,5 @@ struct ForceFieldRegistry {
     }
 
     // Stub: samples active force fields onto a body during velocity integration.
-    void sample(Body& body) const;
+    void sample(Body& body, float dt) const;
 };

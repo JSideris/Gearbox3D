@@ -32,6 +32,7 @@
 #include "spatial-query.h"
 #include "diagnostics.h"
 #include "contact-reports.h"
+#include "load-reports.h"
 
 class Body;
 class Fixture;
@@ -173,6 +174,14 @@ public:
 
     // Opt-in, read-only diagnostic buffers (disabled by default for zero overhead)
     DiagnosticBuffers diagBuffers;
+    LoadReports loadReports;
+    void setLoadReportingEnabled(bool enabled) {
+        loadReports.enabled = enabled;
+        if (!enabled) loadReports.clear();
+    }
+    bool getLoadReportingEnabled() const { return loadReports.enabled; }
+    void recordAppliedLoad(int bodyId, int kind, float x, float y, float z,
+                           float rx, float ry, float rz, int fixtureId, int sourceId);
     ContactReports contactReports;
     void setContactReportingEnabled(bool enabled) {
         contactReports.enabled = enabled;
@@ -354,6 +363,7 @@ public:
     emscripten_val getBatchOffsetsView();
     emscripten_val getBatchInputView();
     emscripten_val getBatchExcludeView();
+    emscripten_val getLoadView();
     emscripten_val getContactIntsView();
     emscripten_val getContactFloatsView();
     emscripten_val getDiagHeader();
