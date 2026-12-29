@@ -750,7 +750,7 @@ void World::_solveIsland(Island& island, float dt) {
             ContactConstraint::solveFastBatchSIMD(sb, isLastIter);
         }
         for (ContactConstraint* c : island.scalarContacts) {
-            c->solveFast();
+            c->solveFast(isLastIter);
         }
         for (auto& sb : island.simdSpringBatches) {
             SpringJoint::solveFastBatchSIMD(sb, isLastIter);

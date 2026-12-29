@@ -305,7 +305,7 @@ TEST(Phase1CollisionAndEnergyTests, SphereImpactUsesPreWarmStartVelocitiesInEver
         EXPECT_FLOAT_EQ(batch.bias[0][i], i == 2 ? -2 : gaps[i] / dt);
     }
     for (int iter = 0; iter < 3; ++iter) {
-        for (auto& c : scalar) c.solveFast();
+        for (auto& c : scalar) c.solveFast(iter == 2);
         ContactConstraint::solveFastBatchSIMD(batch, iter == 2);
     }
     EXPECT_NEAR(lanes[0].v.x, 1.5f, 1e-5f);

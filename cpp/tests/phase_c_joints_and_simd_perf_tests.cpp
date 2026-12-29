@@ -549,7 +549,7 @@ TEST(PhaseCJointsAndSimdPerfTests, PrePackedContactSimdBatchParity) {
     ContactConstraint::preSolveBatchSIMD(batch, dt, true, true, true, true);
 
     for (int iter = 0; iter < 8; ++iter) {
-        for (int i = 0; i < 4; ++i) ccScalar[i].solveFast();
+        for (int i = 0; i < 4; ++i) ccScalar[i].solveFast(iter == 7);
         ContactConstraint::solveFastBatchSIMD(batch, iter == 7);
     }
 

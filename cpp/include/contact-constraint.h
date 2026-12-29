@@ -88,12 +88,12 @@ struct ContactConstraint {
 
     void buildTangentBasis();
     void preSolve(float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb);
-    void solve(bool enableNormal, bool enableFriction);
-    void solveFast();
+    void solve(bool enableNormal, bool enableFriction, bool finalIteration = true);
+    void solveFast(bool finalIteration = true);
     void solvePosition(bool reverse = false);
 
     static void preSolveSIMD(ContactConstraint** batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb);
-    static void solveFastSIMD(ContactConstraint** batch);
+    static void solveFastSIMD(ContactConstraint** batch, bool finalIteration = true);
     static void preSolveBatchSIMD(ContactSimdBatch& batch, float dt, bool enableRestitution, bool enablePenetration, bool enableFriction, bool enableKrb);
     static void solveFastBatchSIMD(ContactSimdBatch& batch, bool writeBackImpulses = true);
 };
