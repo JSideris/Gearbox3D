@@ -17,6 +17,11 @@ export interface CppBody {
   setZ(z: number): void;
   setOrientation(qx: number, qy: number, qz: number, qw: number): void;
   setMass(m: number): void;
+  setMassProperties(
+    mass: number,
+    centerOfMass: Vec3Like,
+    inertiaTensor: import("./Body.js").InertiaTensor,
+  ): boolean;
   recomputeMassProperties(): void;
 }
 

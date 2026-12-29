@@ -132,3 +132,32 @@ Place the fixture mass center at the body origin. Each solid fixture contributes
 Use `body.localInertiaTensor` for the mass tensor, `body.localInverseInertiaTensor` for its inverse, and `body.worldInverseInertia` for the rotated inverse. The legacy `body.localInverseInertia` vector gives just the three diagonal entries of the inverse. Taking their reciprocals is only correct in principal axes. Use `body.rotationalKineticEnergy` for the full quadratic form in joules. The inertia overlay shows the principal directions and moments.
 
 Run `node examples/compound-inertia.mjs` after building to check a two-cube assembly. A unit X angular impulse produces angular velocity (1.68421, 0.63158, 0) rad/s.
+
+## Change mass and center of mass in place
+
+Use `body.setMassProperties()` between steps for a dynamic body whose payload
+changes. Supply `mass` in kg, `centerOfMass` as a **local displacement from
+the current body origin** in meters, and `inertiaTensor` about the new center
+in kg·m². The six entries are `xx`, `yy`, `zz`, `xy`, `xz`, and `yz`.
+Alternatively supply `principalMoments` (an XYZ vector) and `principalFrame`
+(a quaternion rotating the principal axes into body-local coordinates).
+The body axes stay unchanged. For successive updates, subtract the previous
+design-space center from the new one before calling.
+
+The operation moves the origin and changes its linear velocity by ω × Δx
+in world coordinates. Material points therefore keep their positions and
+instantaneous velocities. The caller handles the momentum carried by fuel
+or cargo and any additional thrust. Fixture IDs and geometry, joint anchors
+and aerodynamic application points survive the change. Queued forces and
+impulses retain their world-space application points. Connected solver
+warm starts are invalidated. A disabled body stays disabled.
+
+Invalid mass, center, or inertia throws before mutation. Moments must be
+positive and obey the triangle inequalities. The supplied inertia overrides
+fixture-derived inertia until you recompute mass properties, assign mass,
+or make a fixture change that causes recomputation. Fixture densities
+are unchanged. Keep the mass model in your application for the next update.
+
+Run `node examples/mass-properties.mjs` after building to drain a rotating
+offset tank, check an attachment across snapshot restore, and compare the
+cost of in-place updates against rebuilding both fixtures.

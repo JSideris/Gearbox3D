@@ -21,6 +21,14 @@ EMSCRIPTEN_BINDINGS(gearbox3d_general) {
         .field("y", &Vec3::y)
         .field("z", &Vec3::z);
 
+    emscripten::value_object<SymMat3>("SymMat3")
+        .field("xx", &SymMat3::xx)
+        .field("yy", &SymMat3::yy)
+        .field("zz", &SymMat3::zz)
+        .field("xy", &SymMat3::xy)
+        .field("xz", &SymMat3::xz)
+        .field("yz", &SymMat3::yz);
+
     emscripten::value_object<Quat>("Quat")
         .field("x", &Quat::x)
         .field("y", &Quat::y)
@@ -60,6 +68,7 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("setZ", &Body::setZ)
         .function("setOrientation", emscripten::select_overload<void(float, float, float, float)>(&Body::setOrientation))
         .function("setMass", &Body::setMass)
+        .function("setMassProperties", &Body::setMassProperties)
         .function("recomputeMassProperties", &Body::recomputeMassProperties);
 
     emscripten::class_<Fixture>("Fixture")

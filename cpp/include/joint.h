@@ -277,6 +277,8 @@ public:
     JointReaction intervalReaction() const override {
         return {perp1 * linImpulse1 + perp2 * linImpulse2 + worldAxis * (motorImpulse + limitImpulse), angImpulse};
     }
+    void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
+    void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
     Vec3 getLocalAnchorA() const override { return localAnchorA; }
     Vec3 getLocalAnchorB() const override { return localAnchorB; }
     void clearAccumulatedImpulse() override {

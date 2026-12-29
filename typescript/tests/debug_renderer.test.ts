@@ -334,6 +334,7 @@ function createMockWorld() {
           setBodyF(idx, C.BODY_QW_OFFSET, qw);
         },
         setMass: () => {},
+        setMassProperties: () => true,
         recomputeMassProperties: () => {},
       };
     },

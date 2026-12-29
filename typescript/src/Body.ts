@@ -109,6 +109,44 @@ export interface InertiaTensor {
   yz: number;
 }
 
+/** Center is a displacement from the current COM in body-local coordinates. */
+export type MassProperties = {
+  mass: number;
+  centerOfMass: Vec3Like;
+} & (
+  | {
+      inertiaTensor: InertiaTensor;
+      principalMoments?: never;
+      principalFrame?: never;
+    }
+  | {
+      inertiaTensor?: never;
+      principalMoments: Vec3Like;
+      principalFrame: QuatLike;
+    }
+);
+
+function principalTensor(m: Vec3Like, frame: QuatLike): InertiaTensor {
+  const { x, y, z, w } = frame;
+  const length = Math.hypot(x, y, z, w);
+  if (!Number.isFinite(length) || length === 0)
+    throw new RangeError("Invalid principal frame");
+  const q = { x: x / length, y: y / length, z: z / length, w: w / length };
+  const a = quatRotate(q, { x: 1, y: 0, z: 0 });
+  const b = quatRotate(q, { x: 0, y: 1, z: 0 });
+  const c = quatRotate(q, { x: 0, y: 0, z: 1 });
+  const entry = (i: "x" | "y" | "z", j: "x" | "y" | "z") =>
+    m.x * a[i] * a[j] + m.y * b[i] * b[j] + m.z * c[i] * c[j];
+  return {
+    xx: entry("x", "x"),
+    yy: entry("y", "y"),
+    zz: entry("z", "z"),
+    xy: entry("x", "y"),
+    xz: entry("x", "z"),
+    yz: entry("y", "z"),
+  };
+}
+
 export class Body {
   _externalId: number | undefined;
   internalId: number;
@@ -356,6 +394,39 @@ export class Body {
   set mass(v: number) {
     this.cppBody?.setMass(v);
   }
+  /**
+   * Replace the mass and inertia about a new COM between steps. Preserves
+   * material point positions and velocities. Invalid updates throw atomically.
+   */
+  setMassProperties(properties: MassProperties): void {
+    if (this.world.bodiesByInternalId[this.internalId] !== this)
+      throw new Error("Body no longer belongs to this world");
+    const {
+      mass,
+      centerOfMass,
+      inertiaTensor,
+      principalMoments,
+      principalFrame,
+    } = properties;
+    const tensor =
+      inertiaTensor ?? principalTensor(principalMoments!, principalFrame!);
+    if (inertiaTensor && (principalMoments || principalFrame))
+      throw new TypeError("Choose a tensor or principal moments and frame");
+    if (!this.cppBody?.setMassProperties(mass, centerOfMass, tensor))
+      throw new RangeError(
+        "Expected a dynamic body with valid mass, center and inertia",
+      );
+
+    // Wrappers store their own local anchors for rendering and snapshot metadata.
+    for (const joint of this.joints) {
+      if (!("anchorA" in joint)) continue;
+      const native = this.world.world.getJoint(joint.internalId);
+      if (!native) continue;
+      if (joint.bodyA === this) joint.anchorA = native.getLocalAnchorA();
+      if (joint.bodyB === this) joint.anchorB = native.getLocalAnchorB();
+    }
+  }
+
   get invMass() {
     return this.floats.get(BODY_INV_MASS_OFFSET);
   }

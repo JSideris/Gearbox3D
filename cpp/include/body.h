@@ -76,6 +76,7 @@ public:
     // Mass & inertia tensor
     float getMass() const;
     void setMass(float m);
+    bool setMassProperties(float mass, Vec3 centerOfMass, SymMat3 inertiaTensor);
     float getInverseMass() const;
     Vec3 getLocalInverseInertia() const;
     SymMat3 getLocalInverseInertiaTensor() const;
