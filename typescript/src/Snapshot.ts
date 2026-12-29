@@ -3,6 +3,7 @@ import { Fixture } from "./Fixture.js";
 import {
   HingeJoint,
   BallSocketJoint,
+  FixedJoint,
   SpringJoint,
   SliderJoint,
   DistanceJoint,
@@ -55,6 +56,7 @@ function jointRecord(j: Joint) {
       ? { ...limits, kind: "hinge" as const, axisB: j.axisB }
       : { ...limits, kind: "slider" as const };
   }
+  if (j instanceof FixedJoint) return { ...anchors, kind: "fixed" as const };
   if (j instanceof DistanceJoint)
     return { ...anchors, kind: "distance" as const, length: j.length };
   if (j instanceof SpringJoint)
@@ -248,6 +250,17 @@ export function decode(w: World, snapshot: WorldSnapshot) {
             j.anchorA,
             j.anchorB,
             j.length,
+            j.external,
+          );
+          break;
+        case "fixed":
+          joint = new FixedJoint(
+            j.id,
+            w,
+            a,
+            b,
+            j.anchorA,
+            j.anchorB,
             j.external,
           );
           break;

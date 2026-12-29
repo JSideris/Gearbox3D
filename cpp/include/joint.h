@@ -32,7 +32,8 @@ enum class JointType {
     DISTANCE = 3,
     SPRING = 4,
     SLIDER = 5,
-    GEAR = 6
+    GEAR = 6,
+    FIXED = 7
 };
 
 // Net physical impulses on body B at its anchor, in world axes. Angular
@@ -68,6 +69,14 @@ public:
 
     // Keep the public reading separate from the per-solve warm-start cache.
     JointReaction stepReaction{};
+    Vec3 stepMotorImpulse{}, stepLimitImpulse{};
+    void clearReactions() { stepReaction = {}; stepMotorImpulse = stepLimitImpulse = {}; }
+    virtual JointReaction intervalMotorReaction() const { return {}; }
+    virtual JointReaction intervalLimitReaction() const { return {}; }
+    Vec3 getMotorForce(float invDt) const { return getType() == JointType::SLIDER ? stepMotorImpulse * invDt : Vec3{}; }
+    Vec3 getMotorTorque(float invDt) const { return getType() == JointType::HINGE ? stepMotorImpulse * invDt : Vec3{}; }
+    Vec3 getLimitForce(float invDt) const { return getType() == JointType::SLIDER ? stepLimitImpulse * invDt : Vec3{}; }
+    Vec3 getLimitTorque(float invDt) const { return getType() == JointType::HINGE ? stepLimitImpulse * invDt : Vec3{}; }
     virtual JointReaction intervalReaction() const = 0;
     Vec3 getReactionForce(float invDt) const { return stepReaction.linear * invDt; }
     Vec3 getReactionTorque(float invDt) const { return stepReaction.angular * invDt; }
@@ -153,6 +162,8 @@ public:
         angImpulse1 = angImpulse2 = motorImpulse = limitImpulse = 0.0f;
     }
 
+    JointReaction intervalMotorReaction() const override { return {{}, worldAxisA * motorImpulse}; }
+    JointReaction intervalLimitReaction() const override { return {{}, worldAxisA * limitImpulse}; }
     float computeRawAngle() const;
     float getJointAngle() const override;
     void setLimits(float lower, float upper, bool enabled = true) override {
@@ -161,6 +172,31 @@ public:
     void setMotor(float speed, float maxTorque, bool enabled = true) override {
         motorSpeed = speed; maxMotorTorque = maxTorque; enableMotor = enabled;
     }
+};
+
+class FixedJoint final : public Joint {
+public:
+    Vec3 localAnchorA, localAnchorB;
+    Quat refRelQuat;
+    JointReaction impulse{};
+
+    FixedJoint(int id, Body* a, Body* b, Vec3 anchorA, Vec3 anchorB);
+    JointType getType() const override { return JointType::FIXED; }
+    void preSolve(float dt) override;
+    void solve() override;
+    void solveFast() override;
+    void solvePosition() override;
+    JointReaction intervalReaction() const override { return impulse; }
+    void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
+    Vec3 getLocalAnchorA() const override { return localAnchorA; }
+    void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
+    Vec3 getLocalAnchorB() const override { return localAnchorB; }
+    void clearAccumulatedImpulse() override { impulse = {}; }
+
+private:
+    Vec3 rA{}, rB{};
+    alignas(16) float inverse[6][8]{}; // Columns padded for two SIMD loads.
+    template<bool simd> void solveVelocity();
 };
 
 class BallSocketJoint : public Joint {
@@ -286,6 +322,8 @@ public:
         angImpulse = {};
     }
 
+    JointReaction intervalMotorReaction() const override { return {worldAxis * motorImpulse, {}}; }
+    JointReaction intervalLimitReaction() const override { return {worldAxis * limitImpulse, {}}; }
     float getJointTranslation() const override;
     void setLimits(float lower, float upper, bool enabled = true) override {
         lowerTranslation = lower; upperTranslation = upper; enableLimit = enabled;

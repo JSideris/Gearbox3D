@@ -102,8 +102,43 @@ export class HingeJoint extends BaseJoint {
     this.cppJoint?.setMotor(motorSpeed, maxMotorTorque, enabled);
   }
 
+  getMotorTorque(): Vec3Like {
+    return (
+      this.cppJoint?.getMotorTorque(this.world.lastStepInvDt) ?? {
+        x: 0,
+        y: 0,
+        z: 0,
+      }
+    );
+  }
+
+  getLimitTorque(): Vec3Like {
+    return (
+      this.cppJoint?.getLimitTorque(this.world.lastStepInvDt) ?? {
+        x: 0,
+        y: 0,
+        z: 0,
+      }
+    );
+  }
+
   getJointAngle(): number {
     return this.cppJoint?.getJointAngle() ?? 0;
+  }
+}
+
+/** Rigid six-axis constraint between two independently simulated bodies. */
+export class FixedJoint extends BaseJoint {
+  constructor(
+    internalId: number,
+    world: World,
+    bodyA: Body,
+    bodyB: Body,
+    public anchorA: Vec3Like,
+    public anchorB: Vec3Like,
+    externalId?: number,
+  ) {
+    super(internalId, world, bodyA, bodyB, externalId);
   }
 }
 
@@ -214,6 +249,26 @@ export class SliderJoint extends BaseJoint {
 
   setMotor(motorSpeed: number, maxMotorForce: number, enabled = true) {
     this.cppJoint?.setMotor(motorSpeed, maxMotorForce, enabled);
+  }
+
+  getMotorForce(): Vec3Like {
+    return (
+      this.cppJoint?.getMotorForce(this.world.lastStepInvDt) ?? {
+        x: 0,
+        y: 0,
+        z: 0,
+      }
+    );
+  }
+
+  getLimitForce(): Vec3Like {
+    return (
+      this.cppJoint?.getLimitForce(this.world.lastStepInvDt) ?? {
+        x: 0,
+        y: 0,
+        z: 0,
+      }
+    );
   }
 
   getJointTranslation(): number {

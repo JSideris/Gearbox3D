@@ -3,8 +3,8 @@ id: joints
 title: Joints & Constraints
 section: Contacts, Constraints & Forces
 order: 13
-summary: All 6 3D joint types (Hinge, BallSocket, Distance, Spring, Slider, Gear) with limits, motors, unwrapped angle tracking, reaction readouts, and interleaved PGS solving.
-tags: [joints, hinge, ball-socket, distance, spring, slider, gear, limits, motors]
+summary: Seven 3D joint types (Fixed, Hinge, BallSocket, Distance, Spring, Slider, Gear) with limits, motors, unwrapped angle tracking, reaction readouts, and interleaved PGS solving.
+tags: [joints, fixed, weld, hinge, ball-socket, distance, spring, slider, gear, limits, motors]
 examples:
   - id: joints-showcase
     label: Joints & Mechanisms
@@ -20,12 +20,14 @@ benchmarks:
   - id: damped-oscillator
     label: Damped Spring Oscillator
 api:
+  - World.createFixedJoint
   - World.createHingeJoint
   - World.createBallSocketJoint
   - World.createDistanceJoint
   - World.createSpringJoint
   - World.createSliderJoint
   - World.createGearJoint
+  - FixedJoint
   - HingeJoint
   - SpringJoint
   - SliderJoint
@@ -34,16 +36,49 @@ api:
 
 # Joints & Constraints
 
-Gearbox3D implements all six core 3D constraint types solved in **interleaved PGS order** (`joints -> contacts -> soft springs`) so unilateral contacts never starve soft bilateral springs and stiff mechanical chains stay tight.
+Gearbox3D implements seven core 3D constraint types solved in **interleaved PGS order** (`joints -> contacts -> soft springs`) so unilateral contacts never starve soft bilateral springs and stiff mechanical chains stay tight.
 
 | Joint | Factory Method | Key Features |
 | --- | --- | --- |
+| `FixedJoint` | `world.createFixedJoint(a, b, opts)` | Holds both anchors together and locks all three axes of relative rotation |
 | `HingeJoint` | `world.createHingeJoint(a, b, opts)` | 1-DOF rotation around local axis, unwrapped multi-turn `getJointAngle()`, angular limits & torque-limited motor |
 | `BallSocketJoint` | `world.createBallSocketJoint(a, b, opts)` | 3-DOF spherical point-to-point constraint |
 | `DistanceJoint` | `world.createDistanceJoint(a, b, opts)` | Hard fixed-length rod (`length` getter/setter) |
 | `SpringJoint` | `world.createSpringJoint(a, b, opts)` | Soft CFM spring (`length`, `frequencyHz`, `dampingRatio`) solved in velocity space |
 | `SliderJoint` | `world.createSliderJoint(a, b, opts)` | 1-DOF prismatic translation along local `axisA`, `getJointTranslation()`, limits & motor |
 | `GearJoint` | `world.createGearJoint(j1, j2, opts)` | Couples two `HingeJoint` or `SliderJoint` instances with configurable `ratio` (`q1 + ratio * q2 = const`) |
+
+## Fixed mounts
+
+Use a fixed joint for two distinct bodies that must stay rigidly connected until
+release. The joint captures the initial relative orientation. A world anchor or a
+single local anchor defines the common mount. By default the mount is at B's
+center. If you supply two local anchors, choose coincident world points to avoid
+initial position correction. Keep overlapping connected shapes collision-filtered.
+
+```ts exec
+import gearbox, { BODY_TYPES, SHAPES } from "gearbox3d";
+
+await gearbox.init({ mode: "st" });
+const world = gearbox.createWorld();
+world.setGravity(0, -10, 0);
+const support = world.createBody({ type: BODY_TYPES.FIXED_OBJECT, shape: SHAPES.BOX, maskBits: 0 });
+const payload = world.createBody({ x: 2, mass: 2, shape: SHAPES.BOX, maskBits: 0 });
+const mount = world.createFixedJoint(support, payload, {
+  id: 42, worldAnchor: { x: 0, y: 0, z: 0 },
+});
+world.step();
+const bending = mount.getReactionTorque().z;
+if (Math.abs(bending - 40) > 0.001) throw new Error("Expected 40 N·m");
+if (Math.abs(bending) > 35) world.removeJoint(42);
+world.destroy();
+```
+
+The support applies 20 N upward at an arm of −2 m from the payload center. Its
++40 N·m couple cancels the moment from that force. Moving the mount to the
+payload center eliminates the bending couple. Removing the joint adds no
+separation impulse. Run `node examples/fixed-mount.mjs` after building to
+replay this break decision from a checkpoint.
 
 ## Motorized Hinge + Unwrapped Gear Train + Soft Spring
 
@@ -96,7 +131,7 @@ world.destroy();
 
 ## View Lifetimes & Lifecycle
 
-Removing either connected body via `world.removeBody()` automatically detaches and cleans up its joints. Remove a single joint manually via `world.removeJoint(joint)`. Remove a `GearJoint` before removing either of the two `HingeJoint`/`SliderJoint` instances it references.
+Removing either connected body via `world.removeBody()` automatically detaches and cleans up its joints. Remove a single joint manually via `world.removeJoint(id)`. Remove a `GearJoint` before removing either of the two `HingeJoint`/`SliderJoint` instances it references.
 
 ## Common Mistakes
 
@@ -129,6 +164,15 @@ the instantaneous arm for each impulse before averaging.
 - Distance and spring joints transmit axial force. A ball socket transmits force in any direction. These three report zero intrinsic torque.
 - A hinge transmits force and resists tilt. A slider resists transverse translation and rotation. Motors and active limits contribute to the reported total on the free axis.
 - A gear couples two ports. Its reading covers only the gear contribution to `gear.joint1.bodyB` at the first anchor. A hinge port transmits torque and a slider port transmits force. The second port uses the ratio and its own axis and may even have different units. The generic reaction getters do not expose it. Read the connected joints separately for their own constraint reactions.
+
+Hinges expose `getMotorTorque()` and `getLimitTorque()`. Sliders expose
+`getMotorForce()` and `getLimitForce()`. These signed world-space vectors use
+the same averaging interval and are already included in the total reaction.
+A motor pushing against its stop can have a nonzero effort even when the
+opposing limit makes the net effort zero.
+When load reporting is enabled, each interval in `joint.getLoads()` includes
+`motorLinearImpulse`, `motorAngularImpulse`, `limitLinearImpulse` and
+`limitAngularImpulse`. These contributions are already in the impulse totals.
 
 Run `node examples/joint-reactions.mjs` from a built checkout to compare a
 steady pull across step rates and substep counts, then restore the reading.

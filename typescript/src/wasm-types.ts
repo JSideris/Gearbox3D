@@ -41,6 +41,10 @@ export interface CppFixture {
 export interface CppJoint {
   getReactionForce(invDt: number): Vec3Like;
   getReactionTorque(invDt: number): Vec3Like;
+  getMotorForce(invDt: number): Vec3Like;
+  getMotorTorque(invDt: number): Vec3Like;
+  getLimitForce(invDt: number): Vec3Like;
+  getLimitTorque(invDt: number): Vec3Like;
   setLength(l: number): void;
   getLength(): number;
   setFrequencyHz(f: number): void;
@@ -134,6 +138,17 @@ export interface CppWorld {
     axisBx: number,
     axisBy: number,
     axisBz: number,
+  ): void;
+  createFixedJoint(
+    id: number,
+    bodyAId: number,
+    bodyBId: number,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
   ): void;
   createBallSocketJoint(
     id: number,

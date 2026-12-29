@@ -441,7 +441,7 @@ void Body::setEnabled(bool enabled) {
     // support disappears or returns, including gear endpoints C and D.
     for (Joint* j : joints) {
         j->clearAccumulatedImpulse();
-        j->stepReaction = {};
+        j->clearReactions();
         auto wake = [this](Body* b) {
             if (b && b != this && b->isEnabled()) b->forceWakeUp();
         };

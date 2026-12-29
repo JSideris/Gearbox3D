@@ -27,7 +27,7 @@ bool jointEnabled(const Joint& joint) {
 //   3. Contact lifecycle events (COLLISION_START / COLLISION_END)
 void World::step() {
     currentPairs.clear();
-    for (auto& entry : jointsMap) entry.second->stepReaction = {};
+    for (auto& entry : jointsMap) entry.second->clearReactions();
 
     // 1. Propagate wakefulness along joints when any body is asleep
     if (!jointsMap.empty() && std::any_of(bodiesList.begin(), bodiesList.end(), [](Body* b) {
@@ -686,6 +686,13 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
                 if (loadReports.enabled) loadReports.joint(*j, impulse, dt);
                 j->stepReaction.linear += impulse.linear;
                 j->stepReaction.angular += impulse.angular;
+                if (j->getType() == JointType::HINGE) {
+                    j->stepMotorImpulse += j->intervalMotorReaction().angular;
+                    j->stepLimitImpulse += j->intervalLimitReaction().angular;
+                } else if (j->getType() == JointType::SLIDER) {
+                    j->stepMotorImpulse += j->intervalMotorReaction().linear;
+                    j->stepLimitImpulse += j->intervalLimitReaction().linear;
+                }
             }
         }
     }

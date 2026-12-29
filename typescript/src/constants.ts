@@ -173,4 +173,5 @@ export const JOINT_TYPES = {
   SPRING: 4,
   SLIDER: 5,
   GEAR: 6,
+  FIXED: 7,
 } as const;

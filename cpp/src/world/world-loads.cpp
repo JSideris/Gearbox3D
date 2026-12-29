@@ -42,6 +42,7 @@ void LoadReports::contact(const ContactConstraint& c, float dt) {
 }
 
 void LoadReports::joint(const Joint& j, const JointReaction& reaction, float dt) {
+    if (!enabled) return;
     const auto port = [&](const Joint& link, const JointReaction& value) {
         append(LoadKind::Joint, link.bodyA->id, link.bodyA->localToWorld(link.getLocalAnchorA()),
                -value.linear, -value.angular, dt, -1, j.id);
@@ -49,6 +50,22 @@ void LoadReports::joint(const Joint& j, const JointReaction& reaction, float dt)
                value.linear, value.angular, dt, -1, j.id);
     };
     port(j, reaction);
+    if (j.getType() == JointType::HINGE || j.getType() == JointType::SLIDER) {
+        // Express the motor and stop components at the same port as the total.
+        // A gear row reports only its own transmitted impulse.
+        const JointReaction motor = j.intervalMotorReaction();
+        const JointReaction limit = j.intervalLimitReaction();
+        auto& a = rows[rows.size()-2];
+        auto& b = rows.back();
+        b.motorLinearImpulse = motor.linear;
+        b.motorAngularImpulse = motor.angular;
+        b.limitLinearImpulse = limit.linear;
+        b.limitAngularImpulse = limit.angular;
+        a.motorLinearImpulse = -motor.linear;
+        a.motorAngularImpulse = -motor.angular;
+        a.limitLinearImpulse = -limit.linear;
+        a.limitAngularImpulse = -limit.angular;
+    }
     if (j.getType() == JointType::GEAR) {
         const auto& gear = static_cast<const GearJoint&>(j);
         // The slider Jacobian's angular term is already represented by the lever arm.

@@ -154,7 +154,7 @@ const SYMBOL_ENRICHMENT = {
   },
   BaseJoint: {
     summary:
-      "Abstract base class shared by all 6 3D joint types, exposing connected bodies and world-space reaction forces and torques.",
+      "Abstract base class shared by all 3D joint types, exposing connected bodies and world-space reaction forces and torques.",
     units: "Reaction force in N; reaction torque in N*m",
     relatedGuides: ["joints"],
     relatedScenarios: ["joints-showcase", "marble-machine"],
@@ -168,6 +168,11 @@ const SYMBOL_ENRICHMENT = {
     relatedGuides: ["joints"],
     relatedScenarios: ["multi-turn-gears", "anisotropic-hinge-axis", "marble-machine"],
     relatedBenchmarks: ["spring-lattice"],
+  },
+  FixedJoint: {
+    summary: "Constrains three translations and three rotations while retaining independent body identities.",
+    units: "local anchor positions in meters",
+    relatedGuides: ["joints"],
   },
   BallSocketJoint: {
     summary:
@@ -426,6 +431,12 @@ const SYMBOL_ENRICHMENT = {
     relatedGuides: ["joints"],
     relatedScenarios: ["joints-showcase", "multi-turn-gears", "marble-machine"],
     relatedBenchmarks: ["spring-lattice"],
+  },
+  "World.createFixedJoint": {
+    summary: "Welds two distinct bodies at a common anchor and preserves their initial relative orientation.",
+    defaults: "Anchor at body B's center",
+    units: "anchors in meters",
+    relatedGuides: ["joints"],
   },
   "World.createBallSocketJoint": {
     summary: "Creates a 3-DOF spherical BallSocketJoint joining anchorA on bodyA to anchorB on bodyB.",

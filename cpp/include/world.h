@@ -268,6 +268,8 @@ public:
                           float bx, float by, float bz,
                           float axisAx, float axisAy, float axisAz,
                           float axisBx, float axisBy, float axisBz);
+    void createFixedJoint(int id, int bodyAId, int bodyBId,
+                          float ax, float ay, float az, float bx, float by, float bz);
     void createBallSocketJoint(int id, int bodyAId, int bodyBId,
                                float ax, float ay, float az,
                                float bx, float by, float bz);

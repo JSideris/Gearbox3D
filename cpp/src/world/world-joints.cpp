@@ -47,6 +47,15 @@ void World::createHingeJoint(int id, int bodyAId, int bodyBId,
         Vec3{axisAx, axisAy, axisAz}, Vec3{axisBx, axisBy, axisBz}));
 }
 
+void World::createFixedJoint(int id, int bodyAId, int bodyBId,
+                             float ax, float ay, float az, float bx, float by, float bz) {
+    Body* a = getBody(bodyAId);
+    Body* b = getBody(bodyBId);
+    if (!a || !b || a == b || getJoint(id)) return;
+    registerJoint(*this, id, std::make_unique<FixedJoint>(
+        id, a, b, Vec3{ax, ay, az}, Vec3{bx, by, bz}));
+}
+
 void World::createBallSocketJoint(int id, int bodyAId, int bodyBId,
                                   float ax, float ay, float az,
                                   float bx, float by, float bz) {
@@ -126,6 +135,7 @@ void World::removeJoint(int id) {
     if (it == jointsMap.end()) return;
     raw = it->second.get();
     forEachJointBody(raw, [raw](Body* b) {
+        if (raw->getType() == JointType::FIXED && b->isEnabled()) b->wakeUp();
         b->joints.erase(std::remove(b->joints.begin(), b->joints.end(), raw), b->joints.end());
     });
     jointsMap.erase(it);

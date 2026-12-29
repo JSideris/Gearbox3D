@@ -6,7 +6,7 @@
 
 namespace {
 constexpr uint32_t magic = 0x53334247; // GB3S
-constexpr uint32_t version = 5;
+constexpr uint32_t version = 6;
 constexpr size_t header = 16;
 uint32_t checksum(const std::vector<uint8_t>& bytes) {
     uint32_t hash = 2166136261u;
@@ -241,6 +241,7 @@ struct SnapshotArchive {
             if (!check(!w.getJoint(id))) return;
             switch (t) {
                 case JointType::HINGE: w.createHingeJoint(id,a,b,0,0,0,0,0,0,1,0,0,1,0,0); break;
+                case JointType::FIXED: w.createFixedJoint(id,a,b,0,0,0,0,0,0); break;
                 case JointType::BALL_SOCKET: w.createBallSocketJoint(id,a,b,0,0,0,0,0,0); break;
                 case JointType::DISTANCE: w.createDistanceJoint(id,a,b,0,0,0,0,0,0,0); break;
                 case JointType::SPRING: w.createSpringJoint(id,a,b,0,0,0,0,0,0,0,0,0); break;
@@ -251,7 +252,7 @@ struct SnapshotArchive {
             j = w.getJoint(id);
             if (!check(j != nullptr)) return;
         }
-        io(j->stepReaction.linear, j->stepReaction.angular);
+        io(j->stepReaction.linear, j->stepReaction.angular, j->stepMotorImpulse, j->stepLimitImpulse);
         switch (t) {
             case JointType::HINGE: {
                 auto& h = *static_cast<HingeJoint*>(j);
@@ -260,6 +261,11 @@ struct SnapshotArchive {
                    h.rA,h.rB,h.worldAxisA,h.worldAxisB,h.perp1,h.perp2,h.kLinearInv,h.angMassInv,
                    h.axisAngMass,h.linearImpulse,h.angImpulse1,h.angImpulse2,h.motorImpulse,
                    h.limitImpulse,h.limitState,h.currentDt,h.prevRawAngle,h.unwrappedAngle);
+                break;
+            }
+            case JointType::FIXED: {
+                auto& f = *static_cast<FixedJoint*>(j);
+                io(f.localAnchorA,f.localAnchorB,f.refRelQuat,f.impulse.linear,f.impulse.angular);
                 break;
             }
             case JointType::BALL_SOCKET: {

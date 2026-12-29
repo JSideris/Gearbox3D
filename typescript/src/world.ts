@@ -29,6 +29,7 @@ import { ForceField, type ForceFieldOptions } from "./ForceField.js";
 import {
   HingeJoint,
   BallSocketJoint,
+  FixedJoint,
   DistanceJoint,
   SpringJoint,
   SliderJoint,
@@ -56,6 +57,7 @@ import { JS_OVERHEAD, estimateMapMemory } from "./MemoryEstimator.js";
 export type Joint =
   | HingeJoint
   | BallSocketJoint
+  | FixedJoint
   | DistanceJoint
   | SpringJoint
   | SliderJoint
@@ -677,6 +679,69 @@ export class World {
         options.enableMotor ?? true,
       );
     }
+    this.jointsByInternalId[internalId] = joint;
+    if (options.id !== undefined) this.jointsById[options.id] = joint;
+    return joint;
+  }
+
+  createFixedJoint(
+    bodyA: Body,
+    bodyB: Body,
+    options: JointOptions = {},
+  ): FixedJoint {
+    if (
+      bodyA === bodyB ||
+      this.bodiesByInternalId[bodyA.internalId] !== bodyA ||
+      this.bodiesByInternalId[bodyB.internalId] !== bodyB
+    ) {
+      throw new TypeError(
+        "A fixed joint needs two distinct live bodies in this world",
+      );
+    }
+    if (options.id !== undefined && this.jointsById[options.id])
+      throw new Error("Duplicate joint id");
+    // A single anchor selects the common mount point. With no options,
+    // weld at B's center so creation preserves the current separation.
+    const { anchorA, anchorB } = this.resolveAnchors(
+      bodyA,
+      bodyB,
+      options.worldAnchor || (options.anchorA && options.anchorB)
+        ? options
+        : {
+            worldAnchor: options.anchorA
+              ? bodyA.localToWorld(options.anchorA)
+              : bodyB.localToWorld(options.anchorB ?? { x: 0, y: 0, z: 0 }),
+          },
+    );
+    if (
+      ![anchorA.x, anchorA.y, anchorA.z, anchorB.x, anchorB.y, anchorB.z].every(
+        Number.isFinite,
+      )
+    )
+      throw new RangeError("Fixed joint anchors must be finite");
+    const internalId = this.getNextInternalJointId();
+    this.world.createFixedJoint(
+      internalId,
+      bodyA.internalId,
+      bodyB.internalId,
+      anchorA.x,
+      anchorA.y,
+      anchorA.z,
+      anchorB.x,
+      anchorB.y,
+      anchorB.z,
+    );
+    if (bodyA.isEnabled()) bodyA.wakeUp();
+    if (bodyB.isEnabled()) bodyB.wakeUp();
+    const joint = new FixedJoint(
+      internalId,
+      this,
+      bodyA,
+      bodyB,
+      anchorA,
+      anchorB,
+      options.id,
+    );
     this.jointsByInternalId[internalId] = joint;
     if (options.id !== undefined) this.jointsById[options.id] = joint;
     return joint;

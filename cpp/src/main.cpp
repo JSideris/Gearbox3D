@@ -86,6 +86,10 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
     emscripten::class_<Joint>("Joint")
         .function("getReactionForce", &Joint::getReactionForce)
         .function("getReactionTorque", &Joint::getReactionTorque)
+        .function("getMotorTorque", &Joint::getMotorTorque)
+        .function("getLimitTorque", &Joint::getLimitTorque)
+        .function("getMotorForce", &Joint::getMotorForce)
+        .function("getLimitForce", &Joint::getLimitForce)
         .function("setLength", &Joint::setLength)
         .function("getLength", &Joint::getLength)
         .function("setFrequencyHz", &Joint::setFrequencyHz)
@@ -104,6 +108,7 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("getJointTranslation", &Joint::getJointTranslation);
 
     emscripten::class_<HingeJoint, emscripten::base<Joint>>("HingeJoint");
+    emscripten::class_<FixedJoint, emscripten::base<Joint>>("FixedJoint");
     emscripten::class_<BallSocketJoint, emscripten::base<Joint>>("BallSocketJoint");
     emscripten::class_<DistanceJoint, emscripten::base<Joint>>("DistanceJoint");
     emscripten::class_<SpringJoint, emscripten::base<Joint>>("SpringJoint");
@@ -154,6 +159,7 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("syncDefragmentedIds", &World::syncDefragmentedIds)
         // Joints
         .function("createHingeJoint", &World::createHingeJoint)
+        .function("createFixedJoint", &World::createFixedJoint)
         .function("createBallSocketJoint", &World::createBallSocketJoint)
         .function("createDistanceJoint", &World::createDistanceJoint)
         .function("createSpringJoint", &World::createSpringJoint)
