@@ -228,6 +228,7 @@ void World::clear() {
     air = {};
     forceFields.reset();
 
+    jointBreakEvents.clear();
     jointsMap.clear();
     disabledPairs.clear();
     currentPairs.clear();

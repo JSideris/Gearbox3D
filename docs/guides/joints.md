@@ -210,3 +210,50 @@ When load reporting is enabled, each interval in `joint.getLoads()` includes
 
 Run `node examples/joint-reactions.mjs` from a built checkout to compare a
 steady pull across step rates and substep counts, then restore the reading.
+
+## Break limits
+
+Use `setBreakLimits` on any joint for a one-shot overload event. The joint
+stays connected by default. To detach it after the solve, opt into
+`autoRemove`. No load reporting buffer is required.
+
+```ts
+mount.setBreakLimits({ maxTorque: 35, maxImpulse: 2, autoRemove: true });
+world.onJointBreak = (event) => {
+  console.log(event.jointId, event.mode, event.measuredLoad, event.limit);
+};
+world.step();
+```
+
+| Limit | Event mode | Measurement |
+| --- | --- | --- |
+| `maxForce` | `force` | Magnitude of mean force over the step in N |
+| `maxTorque` | `torque` | Magnitude of mean anchor couple over the step in N·m |
+| `maxImpulse` | `impulse` | Linear impulse magnitude in one solved interval in N·s |
+| `maxAngularImpulse` | `angularImpulse` | Angular impulse magnitude in one solved interval in N·m·s |
+
+The same receiver and anchor conventions as the reaction getters apply,
+including the first port of a gear. Opposing impulses can cancel in the
+step mean. Shock limits use individual velocity substeps or shorter CCD
+intervals, so calibrate them with the intended stepping configuration.
+
+Only values strictly above a limit trigger. The first shock wins, then the
+step mean is considered if no shock fired. Linear wins ties within either
+pair. Limits must be finite, nonnegative floats. Each call replaces all
+limits and rearms the joint. Omitted limits are disabled. Pass `null` to
+disable all checks.
+
+Poll `world.getJointBreaks()` for the last step or listen on
+`world.onJointBreak`. Each event includes the completed step number, internal
+joint ID, external ID in `jointId` (falls back to the internal ID), mode,
+measurement, threshold and `autoRemove`. The sample starts at `timeOffset`
+seconds into the step and spans `duration` seconds. Events are ordered by
+internal joint ID. All requested removals and dependent gear cleanup finish
+before callbacks. A dependent gear only emits its own event if it exceeded
+one of its own limits. The solver adds no separation impulse.
+
+Snapshots preserve thresholds and whether each joint has already fired.
+Restoring clears pending results and retains the receiving world's listener.
+Bind a listener on each new world and reacquire joints after restore.
+Run `node examples/breakable-joints.mjs` after building for an overload,
+automatic detachment and replay.

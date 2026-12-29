@@ -39,6 +39,13 @@ export interface CppFixture {
 }
 
 export interface CppJoint {
+  setBreakLimits(
+    force: number,
+    torque: number,
+    impulse: number,
+    angularImpulse: number,
+    autoRemove: boolean,
+  ): boolean;
   getReactionForce(invDt: number): Vec3Like;
   getReactionTorque(invDt: number): Vec3Like;
   getMotorForce(invDt: number): Vec3Like;
@@ -216,6 +223,16 @@ export interface CppWorld {
     ratio: number,
   ): void;
   removeJoint(id: number): void;
+  getJointBreakCount(): number;
+  getJointBreak(index: number): {
+    jointId: number;
+    mode: number;
+    measuredLoad: number;
+    limit: number;
+    timeOffset: number;
+    duration: number;
+    autoRemove: boolean;
+  };
   getJoint(id: number): CppJoint | null;
 
   setWater(

@@ -16,6 +16,15 @@ EMSCRIPTEN_BINDINGS(gearbox3d_general) {
     emscripten::register_vector<float>("vector<float>");
     emscripten::register_vector<int>("vector<int>");
 
+    emscripten::value_object<JointBreakEvent>("JointBreakEvent")
+        .field("jointId", &JointBreakEvent::jointId)
+        .field("mode", &JointBreakEvent::mode)
+        .field("measuredLoad", &JointBreakEvent::measuredLoad)
+        .field("limit", &JointBreakEvent::limit)
+        .field("timeOffset", &JointBreakEvent::timeOffset)
+        .field("duration", &JointBreakEvent::duration)
+        .field("autoRemove", &JointBreakEvent::autoRemove);
+
     emscripten::value_object<Vec3>("Vec3")
         .field("x", &Vec3::x)
         .field("y", &Vec3::y)
@@ -84,6 +93,7 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("testPoint", &Fixture::testPoint);
 
     emscripten::class_<Joint>("Joint")
+        .function("setBreakLimits", &Joint::setBreakLimits)
         .function("getReactionForce", &Joint::getReactionForce)
         .function("getReactionTorque", &Joint::getReactionTorque)
         .function("getMotorTorque", &Joint::getMotorTorque)
@@ -127,6 +137,8 @@ EMSCRIPTEN_BINDINGS(gearbox3d_world) {
         .function("getLiveFixtureIntData", &World::getLiveFixtureIntData)
         .function("getEventData", &World::getEventData)
         .function("getEventCount", &World::getEventCount)
+        .function("getJointBreakCount", &World::getJointBreakCount)
+        .function("getJointBreak", &World::getJointBreak)
         // Bodies & Fixtures
         .function("createBody", &World::createBody)
         .function("createFixture", &World::createFixture)

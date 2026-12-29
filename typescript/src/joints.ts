@@ -3,6 +3,37 @@ import type { Body } from "./Body.js";
 import type { Vec3Like } from "./types.js";
 import { JS_OVERHEAD } from "./MemoryEstimator.js";
 
+/** Optional one-shot thresholds. Omitted quantities are never checked. */
+export interface JointBreakLimits {
+  /** Magnitude of mean reaction force (N). */
+  maxForce?: number;
+  /** Magnitude of mean reaction couple at the anchor (N·m). */
+  maxTorque?: number;
+  /** One solved interval's linear impulse (N·s). */
+  maxImpulse?: number;
+  /** One solved interval's angular impulse (N·m·s). */
+  maxAngularImpulse?: number;
+  /** Detach at the end of the step. Defaults to report only. */
+  autoRemove?: boolean;
+}
+
+export type JointBreakMode = "force" | "torque" | "impulse" | "angularImpulse";
+
+/** Copied event for the first exceeded limit, delivered after solving. */
+export interface JointBreakEvent {
+  step: number;
+  /** External ID when assigned, otherwise internalJointId. */
+  jointId: number;
+  internalJointId: number;
+  mode: JointBreakMode;
+  measuredLoad: number;
+  limit: number;
+  /** Start and length of the sample in seconds, relative to the step. */
+  timeOffset: number;
+  duration: number;
+  autoRemove: boolean;
+}
+
 export abstract class BaseJoint {
   _externalId: number | undefined;
   internalId: number;
@@ -32,6 +63,30 @@ export abstract class BaseJoint {
 
   protected get cppJoint() {
     return this.world.world.getJoint(this.internalId);
+  }
+
+  /** Replace and rearm one-shot limits. Pass null to disable all limits. */
+  setBreakLimits(limits: JointBreakLimits | null): void {
+    if (!Object.is(this.world?.jointsByInternalId[this.internalId], this))
+      throw new Error("Joint is no longer attached");
+    const threshold = (n?: number) => {
+      if (n === undefined) return -1;
+      if (!Number.isFinite(n) || n < 0 || !Number.isFinite(Math.fround(n)))
+        throw new RangeError(
+          "Joint break limits must be finite nonnegative floats",
+        );
+      return n;
+    };
+    if (
+      !this.cppJoint?.setBreakLimits(
+        threshold(limits?.maxForce),
+        threshold(limits?.maxTorque),
+        threshold(limits?.maxImpulse),
+        threshold(limits?.maxAngularImpulse),
+        limits?.autoRemove === true,
+      )
+    )
+      throw new Error("Failed to set joint break limits");
   }
 
   /** Includes both receivers. Filter by body before summing reactions. */

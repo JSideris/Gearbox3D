@@ -27,6 +27,7 @@ bool jointEnabled(const Joint& joint) {
 //   3. Contact lifecycle events (COLLISION_START / COLLISION_END)
 void World::step() {
     currentPairs.clear();
+    jointBreakEvents.clear();
     for (auto& entry : jointsMap) entry.second->clearReactions();
 
     // 1. Propagate wakefulness along joints when any body is asleep
@@ -150,7 +151,8 @@ void World::step() {
         const bool sweep = hasCCD && maxCCDSubSteps > 0;
         float remaining = subStepDt;
         for (int pass = 0; ; ++pass) {
-            if (loadReports.enabled) loadReports.timeOffset = s * subStepDt + (subStepDt - remaining);
+            // Shared sample clock for joint shocks and optional load reporting.
+            loadReports.timeOffset = s * subStepDt + (subStepDt - remaining);
             _syncFixturesAndBvh();
             _doBroadPhase();
             _doNarrowPhase(remaining);
@@ -166,6 +168,7 @@ void World::step() {
 
     loadReports.pending.clear();
     _doContactManagement();
+    _finishJointBreaks();
 }
 
 void World::_integrateVelocitiesSubStep(float dt) {
@@ -688,6 +691,9 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
                 j->recordMotorWork();
                 const JointReaction impulse = j->intervalReaction();
                 if (loadReports.enabled) loadReports.joint(*j, impulse, dt);
+                const auto& limits = j->breakLimits;
+                if (!limits.triggered && (limits.impulse >= 0 || limits.angularImpulse >= 0))
+                    _checkJointBreak(*j, impulse, true, loadReports.timeOffset, dt);
                 j->stepReaction.linear += impulse.linear;
                 j->stepReaction.angular += impulse.angular;
                 if (j->getType() == JointType::HINGE) {

@@ -126,6 +126,13 @@ public:
 
     // Stable solver traversal regardless of insertion history or restoration.
     std::map<int, std::unique_ptr<Joint>> jointsMap;
+    std::vector<JointBreakEvent> jointBreakEvents;
+    int getJointBreakCount() const { return static_cast<int>(jointBreakEvents.size()); }
+    JointBreakEvent getJointBreak(int index) const {
+        return index >= 0 && index < getJointBreakCount() ? jointBreakEvents[index] : JointBreakEvent{};
+    }
+    void _checkJointBreak(Joint& joint, const JointReaction& impulse, bool shock, float start, float dt);
+    void _finishJointBreaks();
 
     // Contact & warm-start tracking
     std::unordered_set<std::pair<int, int>, PairHash, PairEqual> disabledPairs;

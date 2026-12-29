@@ -152,6 +152,21 @@ const SYMBOL_ENRICHMENT = {
     relatedScenarios: ["rotated-fixture-inertia", "floating-hull", "cargo-harbour"],
     relatedBenchmarks: ["friction-ramp"],
   },
+  JointBreakLimits: {
+    summary: "Choose one-shot step-mean force or torque limits and interval linear or angular impulse limits.",
+    defaults: "All limits disabled, autoRemove false",
+    units: "N, N*m, N*s, N*m*s",
+    relatedGuides: ["joints"],
+  },
+  JointBreakEvent: {
+    summary: "Identifies the overloaded joint, triggering mode, measured load, threshold and sample interval.",
+    units: "timeOffset and duration in seconds",
+    relatedGuides: ["joints"],
+  },
+  JointBreakMode: {
+    summary: "Identifies whether force, torque, impulse or angularImpulse exceeded the limit.",
+    relatedGuides: ["joints"],
+  },
   BaseJoint: {
     summary:
       "Abstract base class shared by all 3D joint types, exposing connected bodies and world-space reaction forces and torques.",
@@ -431,6 +446,18 @@ const SYMBOL_ENRICHMENT = {
     relatedGuides: ["joints"],
     relatedScenarios: ["joints-showcase", "multi-turn-gears", "marble-machine"],
     relatedBenchmarks: ["spring-lattice"],
+  },
+  "BaseJoint.setBreakLimits": {
+    summary: "Replace and rearm the joint's limits or pass null to disable them. Optional removal happens after the solve.",
+    relatedGuides: ["joints"],
+  },
+  "World.getJointBreaks": {
+    summary: "Returns one copied event per newly overloaded joint in internal ID order for the last step.",
+    relatedGuides: ["joints"],
+  },
+  "World.onJointBreak": {
+    summary: "Receives each one-shot overload event after the step and any deferred removals.",
+    relatedGuides: ["joints"],
   },
   "World.createFixedJoint": {
     summary: "Welds two distinct bodies at a common anchor and preserves their initial relative orientation.",

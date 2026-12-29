@@ -55,6 +55,23 @@ struct MotorDrive {
     void record(float rate, float impulse, float commandRate, float maxImpulse);
 };
 
+// Wire values mirrored by JointBreakMode in TypeScript.
+enum class JointBreakMode { Force, Torque, Impulse, AngularImpulse };
+
+struct JointBreakEvent {
+    int jointId, mode;
+    float measuredLoad, limit;
+    float timeOffset, duration; // seconds from step start and sample length
+    bool autoRemove;
+};
+
+struct JointBreakLimits {
+    float force = -1, torque = -1, impulse = -1, angularImpulse = -1;
+    bool autoRemove = false;
+    bool triggered = false;
+    bool valid() const;
+};
+
 // Base 3D constraint mirroring Gearbox2D's Joint interface.
 class Joint {
 public:
@@ -80,6 +97,9 @@ public:
     virtual void solvePosition() = 0;
 
     // Keep the public reading separate from the per-solve warm-start cache.
+    JointBreakLimits breakLimits{};
+    bool setBreakLimits(float force, float torque, float impulse, float angularImpulse, bool autoRemove);
+
     JointReaction stepReaction{};
     Vec3 stepMotorImpulse{}, stepLimitImpulse{};
     virtual MotorDrive* motorDrive() { return nullptr; }

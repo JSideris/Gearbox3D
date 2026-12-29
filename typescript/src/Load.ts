@@ -91,7 +91,9 @@ export class Load {
     const id = this.internalJointId;
     return id < 0
       ? undefined
-      : (this.stream.world.jointsByInternalId[id]?.id ?? id);
+      : (this.stream.world.jointsByInternalId[id]?.id ??
+          this.stream.world.detachedJointIds.get(id) ??
+          id);
   }
   get sourceId() {
     const id = this.stream.ints[this.offset + 4];

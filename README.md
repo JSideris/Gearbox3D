@@ -23,6 +23,7 @@ The [shared simulation](examples/aircraft.mjs) uses the same physics in the brow
 | Drain an offset tank in place | [Mass properties](examples/mass-properties.mjs) |
 | Account for opposing forces and pure torque | [Load reporting](examples/load-reporting.mjs) |
 | Measure force and bending at a rigid attachment | [Fixed mount](examples/fixed-mount.mjs) |
+| Report overloads or detach after a shock | [Breakable joints](examples/breakable-joints.mjs) |
 | Move a panel and measure lift | [Control surfaces](examples/control-surfaces.mjs) |
 | Drive a flap and measure landing leg work | [Position servos](examples/servo.mjs) |
 | Trace water loads through pontoon separation and replay | [Float loads](examples/float-loads.mjs) |

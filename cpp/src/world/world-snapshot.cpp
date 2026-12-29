@@ -6,7 +6,7 @@
 
 namespace {
 constexpr uint32_t magic = 0x53334247; // GB3S
-constexpr uint32_t version = 8;
+constexpr uint32_t version = 9;
 constexpr size_t header = 16;
 uint32_t checksum(const std::vector<uint8_t>& bytes) {
     uint32_t hash = 2166136261u;
@@ -255,6 +255,9 @@ struct SnapshotArchive {
         if (auto* d = j->motorDrive())
             io(d->servo,d->target,d->maxSpeed,d->stepWork,d->stalled);
         io(j->stepReaction.linear, j->stepReaction.angular, j->stepMotorImpulse, j->stepLimitImpulse);
+        auto& limits = j->breakLimits;
+        io(limits.force, limits.torque, limits.impulse, limits.angularImpulse, limits.autoRemove, limits.triggered);
+        if (!check(limits.valid())) return;
         switch (t) {
             case JointType::HINGE: {
                 auto& h = *static_cast<HingeJoint*>(j);

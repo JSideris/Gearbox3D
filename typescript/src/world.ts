@@ -28,6 +28,7 @@ import { Body } from "./Body.js";
 import { Fixture } from "./Fixture.js";
 import { ForceField, type ForceFieldOptions } from "./ForceField.js";
 import {
+  type JointBreakEvent,
   HingeJoint,
   BallSocketJoint,
   FixedJoint,
@@ -113,6 +114,11 @@ export class World {
   private contactStream = new ContactStream(this);
   /** One callback per resolved point with positive normal impulse. Enable reporting first. */
   onContactImpulse?: (contact: Contact) => void;
+  /** Fires once per armed joint, after any requested removals. */
+  onJointBreak?: (event: JointBreakEvent) => void;
+  private jointBreaks: readonly JointBreakEvent[] = [];
+  /** @internal External IDs retained for load rows after deferred removal. */
+  readonly detachedJointIds = new Map<number, number>();
 
   // Zero-copy opt-in diagnostic views
   private _diagHeader: Int32Array | null = null;
@@ -252,6 +258,8 @@ export class World {
   /** Reacquire body, joint and fixture wrappers after successful restoration. */
   restoreSnapshot(snapshot: WorldSnapshot): void {
     this._shapeDescriptors = decode(this, snapshot);
+    this.jointBreaks = [];
+    this.detachedJointIds.clear();
     this._qHeader = null;
     this._qGeneration = -1;
     this.contactStream = new ContactStream(this);
@@ -264,6 +272,8 @@ export class World {
   clear() {
     this.world.clear();
     this._shapeDescriptors.clear();
+    this.jointBreaks = [];
+    this.detachedJointIds.clear();
     this.waterPlane = null;
     this.bodiesById = {};
     this.bodiesByInternalId = {};
@@ -283,6 +293,8 @@ export class World {
       (this as any).world = null;
     }
     this._shapeDescriptors.clear();
+    this.jointBreaks = [];
+    this.detachedJointIds.clear();
     this.waterPlane = null;
     this.bodiesById = {};
     this.bodiesByInternalId = {};
@@ -549,6 +561,8 @@ export class World {
   }
 
   private removeJointInternal(joint: Joint) {
+    if (this.loadReporting && joint.id !== undefined)
+      this.detachedJointIds.set(joint.internalId, joint.id);
     delete this.jointsByInternalId[joint.internalId];
     if (joint._externalId !== undefined)
       delete this.jointsById[joint._externalId];
@@ -1648,6 +1662,37 @@ export class World {
     return wasmHeap + jsOverhead;
   }
 
+  /** Last completed step's copied events, ordered by internal joint ID. */
+  getJointBreaks(): readonly JointBreakEvent[] {
+    return this.jointBreaks;
+  }
+
+  private collectJointBreaks() {
+    this.detachedJointIds.clear();
+    const count = this.world.getJointBreakCount?.() ?? 0;
+    if (!count) {
+      if (this.jointBreaks.length) this.jointBreaks = [];
+      return;
+    }
+    const modes = ["force", "torque", "impulse", "angularImpulse"] as const;
+    // Copy all IDs before cascading removals can detach dependent gears.
+    const events = Array.from({ length: count }, (_, index) => {
+      const sample = this.world.getJointBreak(index);
+      return {
+        ...sample,
+        mode: modes[sample.mode],
+        step: this.stepCount,
+        internalJointId: sample.jointId,
+        jointId: this.jointsByInternalId[sample.jointId]?.id ?? sample.jointId,
+      };
+    });
+    this.jointBreaks = events;
+    for (const event of events) {
+      const joint = this.jointsByInternalId[event.internalJointId];
+      if (event.autoRemove && joint) this.removeJointInternal(joint);
+    }
+  }
+
   // --- Main Simulation Step ---
   step() {
     this.world.step();
@@ -1655,6 +1700,8 @@ export class World {
     this.stepCount++;
     this.refreshViews();
 
+    this.collectJointBreaks();
+    const breaks = this.jointBreaks;
     if (this.onContactImpulse) {
       for (const contact of this.getContacts()) {
         if (contact.normalImpulse > 0) this.onContactImpulse?.(contact);
@@ -1694,5 +1741,7 @@ export class World {
         else if (type === 3 && this.onWake) this.onWake(idA);
       }
     }
+    if (this.onJointBreak)
+      for (const event of breaks) this.onJointBreak?.(event);
   }
 }

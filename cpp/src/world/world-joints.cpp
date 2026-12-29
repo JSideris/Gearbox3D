@@ -145,3 +145,51 @@ Joint* World::getJoint(int id) const {
     auto it = jointsMap.find(id);
     return (it != jointsMap.end()) ? it->second.get() : nullptr;
 }
+
+bool JointBreakLimits::valid() const {
+    for (float n : {force, torque, impulse, angularImpulse})
+        if (!std::isfinite(n) || (n < 0 && n != -1)) return false;
+    return true;
+}
+
+bool Joint::setBreakLimits(float force, float torque, float impulse, float angularImpulse, bool autoRemove) {
+    JointBreakLimits next{force, torque, impulse, angularImpulse, autoRemove, false};
+    if (!next.valid()) return false;
+    breakLimits = next;
+    return true;
+}
+
+void World::_checkJointBreak(Joint& joint, const JointReaction& impulse, bool shock, float start, float dt) {
+    auto& limits = joint.breakLimits;
+    auto crossed = [&](float limit, const Vec3& vector, JointBreakMode mode) {
+        if (limit < 0) return false;
+        const float value = vector.magnitude() * (shock ? 1.f : invTimeStep);
+        if (!(value > limit)) return false;
+        limits.triggered = true;
+        jointBreakEvents.push_back({joint.id, int(mode), value, limit, start, dt, limits.autoRemove});
+        return true;
+    };
+    // First interval wins. For simultaneous crossings prefer the linear component.
+    if (shock) {
+        if (!crossed(limits.impulse, impulse.linear, JointBreakMode::Impulse))
+            crossed(limits.angularImpulse, impulse.angular, JointBreakMode::AngularImpulse);
+    } else {
+        if (!crossed(limits.force, impulse.linear, JointBreakMode::Force))
+            crossed(limits.torque, impulse.angular, JointBreakMode::Torque);
+    }
+}
+
+void World::_finishJointBreaks() {
+    for (auto& entry : jointsMap) {
+        Joint& joint = *entry.second;
+        const auto& limits = joint.breakLimits;
+        if (!limits.triggered && (limits.force >= 0 || limits.torque >= 0))
+            _checkJointBreak(joint, joint.stepReaction, false, 0.f, timeStep);
+    }
+    // Detach only after all samples are copied, even when two joints and
+    // their dependent gear break together. removeJoint handles cascades.
+    std::sort(jointBreakEvents.begin(), jointBreakEvents.end(),
+              [](const auto& a, const auto& b) { return a.jointId < b.jointId; });
+    for (const auto& event : jointBreakEvents)
+        if (event.autoRemove) removeJoint(event.jointId);
+}
