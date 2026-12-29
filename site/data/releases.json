@@ -3,10 +3,30 @@
   "limitationsHref": "docs/?doc=limitations",
   "releases": [
     {
+      "version": "0.3.0",
+      "tag": "v0.3.0",
+      "date": "2026-12-29",
+      "status": "Current Release",
+      "summary": "Measure flight loads, control articulated assemblies and model breakable mounts.",
+      "highlights": [
+        "Trace impulses to their sources and measure signed joint reactions across substeps and CCD impacts.",
+        "Update mass, center of mass and full inertia tensors in place, or suspend entire assemblies.",
+        "Create fixed joints, drive hinge and slider servos, and measure actuator work.",
+        "Deflect aerodynamic panels and inspect lift, drag, hinge moments and water loads.",
+        "Report joint overloads or opt into automatic detachment after solving. Try the breakable aircraft example."
+      ],
+      "knownLimitations": [
+        "Regenerate older snapshots for format v9. Restore only trusted snapshots from the same engine build.",
+        "Water drag per fixture is estimated from its share of submerged volume.",
+        "CCD uses a finite impact budget and requires at least one convex shape. Sensors still sample discrete overlaps.",
+        "Multithreaded WASM requires cross-origin isolation. The default on GitHub Pages is single-threaded SIMD."
+      ]
+    },
+    {
       "version": "0.2.1",
       "tag": "v0.2.1",
       "date": "2026-12-29",
-      "status": "Current Release",
+      "status": "Previous Release",
       "summary": "Fixes excess friction when contact pressure drops and updates the earthquake demonstration.",
       "highlights": [
         "Limit friction to the final normal impulse and apply the correction to both linear and angular velocity.",
