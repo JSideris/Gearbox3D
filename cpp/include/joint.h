@@ -35,6 +35,13 @@ enum class JointType {
     GEAR = 6
 };
 
+// Net physical impulses on body B at its anchor, in world axes. Angular
+// excludes the lever arm of the linear component.
+struct JointReaction {
+    Vec3 linear{};
+    Vec3 angular{};
+};
+
 // Base 3D constraint mirroring Gearbox2D's Joint interface.
 class Joint {
 public:
@@ -59,8 +66,11 @@ public:
     virtual void solveFast() = 0;
     virtual void solvePosition() = 0;
 
-    virtual Vec3 getReactionForce(float invDt) const { (void)invDt; return {}; }
-    virtual Vec3 getReactionTorque(float invDt) const { (void)invDt; return {}; }
+    // Keep the public reading separate from the per-solve warm-start cache.
+    JointReaction stepReaction{};
+    virtual JointReaction intervalReaction() const = 0;
+    Vec3 getReactionForce(float invDt) const { return stepReaction.linear * invDt; }
+    Vec3 getReactionTorque(float invDt) const { return stepReaction.angular * invDt; }
 
     virtual void setLength(float) {}
     virtual float getLength() const { return 0.0f; }
@@ -131,9 +141,8 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
-    Vec3 getReactionForce(float invDt) const override { return linearImpulse * invDt; }
-    Vec3 getReactionTorque(float invDt) const override {
-        return (perp1 * angImpulse1 + perp2 * angImpulse2 + worldAxisA * (motorImpulse + limitImpulse)) * invDt;
+    JointReaction intervalReaction() const override {
+        return {linearImpulse, perp1 * angImpulse1 + perp2 * angImpulse2 + worldAxisA * (motorImpulse + limitImpulse)};
     }
     void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
     Vec3 getLocalAnchorA() const override { return localAnchorA; }
@@ -167,7 +176,7 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
-    Vec3 getReactionForce(float invDt) const override { return accumulatedImpulse * invDt; }
+    JointReaction intervalReaction() const override { return {accumulatedImpulse, {}}; }
     void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
     Vec3 getLocalAnchorA() const override { return localAnchorA; }
     void setLocalAnchorB(Vec3 b) override { localAnchorB = b; }
@@ -189,7 +198,7 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
-    Vec3 getReactionForce(float invDt) const override { return axis * (accumulatedImpulse * invDt); }
+    JointReaction intervalReaction() const override { return {axis * accumulatedImpulse, {}}; }
     void setLength(float l) override { length = l; }
     float getLength() const override { return length; }
     void setLocalAnchorA(Vec3 a) override { localAnchorA = a; }
@@ -217,7 +226,7 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
-    Vec3 getReactionForce(float invDt) const override { return axis * (accumulatedImpulse * invDt); }
+    JointReaction intervalReaction() const override { return {axis * accumulatedImpulse, {}}; }
     void setLength(float l) override { length = l; }
     float getLength() const override { return length; }
     void setFrequencyHz(float f) override { frequencyHz = f; }
@@ -265,10 +274,11 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
-    Vec3 getReactionForce(float invDt) const override {
-        return (perp1 * linImpulse1 + perp2 * linImpulse2 + worldAxis * (motorImpulse + limitImpulse)) * invDt;
+    JointReaction intervalReaction() const override {
+        return {perp1 * linImpulse1 + perp2 * linImpulse2 + worldAxis * (motorImpulse + limitImpulse), angImpulse};
     }
-    Vec3 getReactionTorque(float invDt) const override { return angImpulse * invDt; }
+    Vec3 getLocalAnchorA() const override { return localAnchorA; }
+    Vec3 getLocalAnchorB() const override { return localAnchorB; }
     void clearAccumulatedImpulse() override {
         linImpulse1 = linImpulse2 = motorImpulse = limitImpulse = 0.0f;
         angImpulse = {};
@@ -303,6 +313,14 @@ public:
     void solve() override;
     void solveFast() override;
     void solvePosition() override;
+    // Report the first port on joint1.bodyB. A slider transmits linear
+    // impulse at the anchor, so its r x J term is not a separate couple.
+    JointReaction intervalReaction() const override {
+        return {j1LinB * accumulatedImpulse,
+                joint1->getType() == JointType::HINGE ? j1AngB * accumulatedImpulse : Vec3{}};
+    }
+    Vec3 getLocalAnchorA() const override { return joint1->getLocalAnchorA(); }
+    Vec3 getLocalAnchorB() const override { return joint1->getLocalAnchorB(); }
     void setRatio(float r) override { ratio = r; }
     float getRatio() const override { return ratio; }
     bool isConnectedTo(Body* body) const override {

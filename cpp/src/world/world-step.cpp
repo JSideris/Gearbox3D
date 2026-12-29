@@ -18,6 +18,7 @@
 //   3. Contact lifecycle events (COLLISION_START / COLLISION_END)
 void World::step() {
     currentPairs.clear();
+    for (auto& entry : jointsMap) entry.second->stepReaction = {};
 
     // 1. Propagate wakefulness along joints when any body is asleep
     if (!jointsMap.empty() && std::any_of(bodiesList.begin(), bodiesList.end(), [](Body* b) {
@@ -642,6 +643,18 @@ float World::_buildAndSolveIslands(float dt, bool sweep) {
     // with the solved velocities before integrating any positions.
     if (sweep && (!contactConstraints.empty() || !jointsMap.empty())) {
         dt = _earliestImpactTime(dt);
+    }
+    // Record each solved interval once, before position correction. The
+    // final multipliers include the warm start and all PGS adjustments.
+    // Resolve axes now since subsequent CCD splits can rotate the joint.
+    if (!jointsMap.empty()) {
+        for (size_t idx = 0; idx < islandCount; ++idx) {
+            for (Joint* j : islandScratch[idx].joints) {
+                const JointReaction impulse = j->intervalReaction();
+                j->stepReaction.linear += impulse.linear;
+                j->stepReaction.angular += impulse.angular;
+            }
+        }
     }
     // Integrate positions for all awake bodies using 4-wide SIMD
     _integratePositionsSIMD(dt);

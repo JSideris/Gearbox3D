@@ -107,3 +107,28 @@ Removing either connected body via `world.removeBody()` automatically detaches a
 ## Performance Implications
 
 Soft `SpringJoint`s are graph-colored and solved in 4-wide Highway SIMD batches. Keeping `frequencyHz` below `~1 / (4 * dt)` (~`15 Hz` at `60 Hz`) preserves smooth CFM stability without requiring substeps.
+
+## Reading joint loads
+
+Call `joint.getReactionForce()` and `joint.getReactionTorque()` after `world.step()`.
+The returned world-space vectors are signed means over the completed world step,
+in N and N·m. A rod holding body B against a +120 N pull along x reads −120 N
+on x. Changing the next step's duration leaves that reading unchanged.
+
+Each velocity substep and CCD split contributes its net solved impulse once,
+including its warm start. The engine sums in world axes before dividing by the
+configured duration of the full step. Pure position corrections contribute
+nothing. An unsolved joint, including one asleep for the entire step, reads
+zero. A mean can hide short shocks or opposite loads within a step.
+
+For two-body joints, the force acts on body B at its anchor. Torque reports
+the intrinsic couple there. To obtain the moment about a different point,
+add the cross product of the lever arm and force. For a moving anchor, use
+the instantaneous arm for each impulse before averaging.
+
+- Distance and spring joints transmit axial force. A ball socket transmits force in any direction. These three report zero intrinsic torque.
+- A hinge transmits force and resists tilt. A slider resists transverse translation and rotation. Motors and active limits contribute to the reported total on the free axis.
+- A gear couples two ports. Its reading covers only the gear contribution to `gear.joint1.bodyB` at the first anchor. A hinge port transmits torque and a slider port transmits force. The second port uses the ratio and its own axis and may even have different units. The generic reaction getters do not expose it. Read the connected joints separately for their own constraint reactions.
+
+Run `node examples/joint-reactions.mjs` from a built checkout to compare a
+steady pull across step rates and substep counts, then restore the reading.

@@ -472,6 +472,7 @@ void SpringJoint::preSolve(float dt) {
     Vec3 rnB = rB.cross(axis);
     float invM = sA->im + sB->im + rnA.dot(sA->invI * rnA) + rnB.dot(sB->invI * rnB);
     if (invM <= 1e-8f) {
+        accumulatedImpulse = 0.0f;
         effectiveMass = 0.0f;
         gamma = 0.0f;
         bias = 0.0f;
@@ -660,9 +661,7 @@ void SpringJoint::preSolveBatchSIMD(SpringSimdBatch& batch, float dt) {
         sp->effectiveMass = batch.effectiveMass[k];
         sp->gamma = batch.gamma[k];
         sp->bias = batch.bias[k];
-        if (sp->effectiveMass > 0.0f) {
-            sp->accumulatedImpulse = 0.0f;
-        }
+        sp->accumulatedImpulse = 0.0f;
     }
 }
 

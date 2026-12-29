@@ -75,6 +75,7 @@ function metadata(w: World, shapes: Map<number, PooledShapeDescriptor>) {
     nextJoint: w.nextInternalJointId,
     threshold: w.maxInternalIdThreshold,
     invDt: w.invDt,
+    lastStepInvDt: w.lastStepInvDt,
     step: w.stepCount,
     alpha: w.interpolationAlpha,
     water: w.waterPlane,
@@ -298,6 +299,7 @@ export function decode(w: World, snapshot: WorldSnapshot) {
   w.nextInternalJointId = meta.nextJoint;
   w.maxInternalIdThreshold = meta.threshold;
   w.invDt = meta.invDt;
+  w.lastStepInvDt = meta.lastStepInvDt;
   w.stepCount = meta.step;
   w.interpolationAlpha = meta.alpha;
   w.waterPlane = meta.water;

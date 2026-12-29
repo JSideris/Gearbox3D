@@ -6,7 +6,7 @@
 
 namespace {
 constexpr uint32_t magic = 0x53334247; // GB3S
-constexpr uint32_t version = 1;
+constexpr uint32_t version = 2;
 constexpr size_t header = 16;
 uint32_t checksum(const std::vector<uint8_t>& bytes) {
     uint32_t hash = 2166136261u;
@@ -246,6 +246,7 @@ struct SnapshotArchive {
             j = w.getJoint(id);
             if (!check(j != nullptr)) return;
         }
+        io(j->stepReaction.linear, j->stepReaction.angular);
         switch (t) {
             case JointType::HINGE: {
                 auto& h = *static_cast<HingeJoint*>(j);

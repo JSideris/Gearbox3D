@@ -141,6 +141,8 @@ export class World {
   interpolationAlpha = 1.0;
   stepCount = 0;
   invDt = 60.0;
+  /** @internal Reaction samples retain the duration of their completed step. */
+  lastStepInvDt = 60.0;
 
   /** @internal */
   _wasmMemoryGetter: (() => number) | null = null;
@@ -1546,6 +1548,7 @@ export class World {
   // --- Main Simulation Step ---
   step() {
     this.world.step();
+    this.lastStepInvDt = this.invDt;
     this.stepCount++;
     this.refreshViews();
 

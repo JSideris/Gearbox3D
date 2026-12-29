@@ -38,15 +38,25 @@ export abstract class BaseJoint {
     return this.bodyA === this.bodyB ? [this.bodyA] : [this.bodyA, this.bodyB];
   }
 
+  /** Last step's mean world-space force on B, in N. Gear joints use joint1.bodyB. */
   getReactionForce(): Vec3Like {
     return (
-      this.cppJoint?.getReactionForce(this.world.invDt) ?? { x: 0, y: 0, z: 0 }
+      this.cppJoint?.getReactionForce(this.world.lastStepInvDt) ?? {
+        x: 0,
+        y: 0,
+        z: 0,
+      }
     );
   }
 
+  /** Last step's mean world-space couple at the same anchor, in N·m. */
   getReactionTorque(): Vec3Like {
     return (
-      this.cppJoint?.getReactionTorque(this.world.invDt) ?? { x: 0, y: 0, z: 0 }
+      this.cppJoint?.getReactionTorque(this.world.lastStepInvDt) ?? {
+        x: 0,
+        y: 0,
+        z: 0,
+      }
     );
   }
 
