@@ -15,10 +15,6 @@ void World::_integrateVelocitiesSIMD(float dt) {
     const V128 vGz = v128_splat_f32(gravity.z);
     const V128 vZero = v128_splat_f32(0.0f);
     const V128 vOne = v128_splat_f32(1.0f);
-    const V128 vMaxVel = v128_splat_f32(MAX_VELOCITY);
-    const V128 vMinVel = v128_splat_f32(-MAX_VELOCITY);
-    const V128 vMaxAng = v128_splat_f32(MAX_ANGULAR_VELOCITY);
-    const V128 vMinAng = v128_splat_f32(-MAX_ANGULAR_VELOCITY);
     const V128 vDynamicType = v128_splat_i32(static_cast<int>(ObjectType::DYNAMIC_OBJECT));
     const V128 vInactiveBits = v128_splat_i32(IS_SLEEPING | IS_DISABLED);
     const V128 vZeroI = v128_splat_i32(0);
@@ -74,10 +70,6 @@ void World::_integrateVelocitiesSIMD(float dt) {
         V128 vy = v128_mul_f32(v128_add_f32(v128_load_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_VY)]), dvy), linFactor);
         V128 vz = v128_mul_f32(v128_add_f32(v128_load_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_VZ)]), dvz), linFactor);
 
-        vx = v128_max_f32(vMinVel, v128_min_f32(vMaxVel, vx));
-        vy = v128_max_f32(vMinVel, v128_min_f32(vMaxVel, vy));
-        vz = v128_max_f32(vMinVel, v128_min_f32(vMaxVel, vz));
-
         v128_masked_store_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_VX)], activeMask, vx);
         v128_masked_store_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_VY)], activeMask, vy);
         v128_masked_store_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_VZ)], activeMask, vz);
@@ -110,10 +102,6 @@ void World::_integrateVelocitiesSIMD(float dt) {
         V128 wx = v128_mul_f32(v128_add_f32(v128_load_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_WX)]), dwx), angFactor);
         V128 wy = v128_mul_f32(v128_add_f32(v128_load_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_WY)]), dwy), angFactor);
         V128 wz = v128_mul_f32(v128_add_f32(v128_load_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_WZ)]), dwz), angFactor);
-
-        wx = v128_max_f32(vMinAng, v128_min_f32(vMaxAng, wx));
-        wy = v128_max_f32(vMinAng, v128_min_f32(vMaxAng, wy));
-        wz = v128_max_f32(vMinAng, v128_min_f32(vMaxAng, wz));
 
         v128_masked_store_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_WX)], activeMask, wx);
         v128_masked_store_f32(&f[GET_BODY_FDATA_INDEX(i, BODY_FDATA_WY)], activeMask, wy);

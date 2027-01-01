@@ -31,7 +31,7 @@ Gearbox3D uses standard **SI units** throughout its C++ solver and TypeScript AP
 | Mass | kilograms (`kg`) | Mass ratios `<= 10:1` in stacked contacts |
 | Density | `kg / m³` | Default `1.0`; water `1000`; air `1.225` |
 | Angle / Angular Velocity | `rad` / `rad/s` | Identity quat `(0, 0, 0, 1)` |
-| Linear Velocity | `m/s` | Clamped internally at `MAX_LINEAR_VELOCITY` |
+| Linear Velocity | `m/s` | Unlimited (no internal speed cap) |
 | Force / Impulse | `N` / `N·s` | `F = m·a`, `J = m·Δv` |
 | Torque / Angular Impulse | `N·m` / `N·m·s` | World-space vectors |
 

@@ -3,10 +3,25 @@
   "limitationsHref": "docs/?doc=limitations",
   "releases": [
     {
+      "version": "0.4.0",
+      "tag": "v0.4.0",
+      "date": "2027-01-01",
+      "status": "Current Release",
+      "summary": "Removes the built-in linear and angular velocity limits so bodies can move at arbitrary speeds.",
+      "highlights": [
+        "Dynamic bodies are no longer clamped to +/-1000 m/s per linear axis or +/-100 rad/s per angular axis during velocity integration.",
+        "High-speed bodies, such as spacecraft at orbital speeds, keep their velocity across steps and continue to accelerate under forces."
+      ],
+      "knownLimitations": [
+        "Fast bodies can tunnel through thin obstacles unless continuous collision detection (CCD) is enabled on them.",
+        "Scenes that relied on the old caps to bound runaway velocities should enable CCD or apply their own limits."
+      ]
+    },
+    {
       "version": "0.3.0",
       "tag": "v0.3.0",
       "date": "2026-12-29",
-      "status": "Current Release",
+      "status": "Previous Release",
       "summary": "Measure flight loads, control articulated assemblies and model breakable mounts.",
       "highlights": [
         "Trace impulses to their sources and measure signed joint reactions across substeps and CCD impacts.",

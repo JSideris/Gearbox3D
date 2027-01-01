@@ -629,7 +629,7 @@ export interface Gearbox3DAdapterOptions {
 export class Gearbox3DAdapter implements PhysicsEngineAdapter {
   readonly id = "gearbox3d" as const;
   readonly name = "Gearbox3D";
-  readonly version = BUILD_METADATA.packageVersion || "0.3.0";
+  readonly version = BUILD_METADATA.packageVersion || "0.4.0";
   readonly license = "ISC";
   readonly packageName = "gearbox3d";
   readonly supportsMultithreading = true;
