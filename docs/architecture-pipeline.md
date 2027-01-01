@@ -38,7 +38,7 @@ Gearbox3D executes a single-pass Sequential Impulse / Projected Gauss-Seidel (PG
 2. **Substep loop (`velocitySubSteps`, default 1)**
    - **External loads & fluids:** Wake bodies receiving queued inputs; sample `ForceFieldRegistry`; apply 3D **Buoyancy** (`_applyBuoyancy`) and 3D **Aerodynamics** (`_applyAerodynamics`).
    - **Discrete impulses:** Apply queued linear (`NIX..NIZ`) and angular (`NIAX..NIAZ`) impulses via world inverse inertia tensor `R I⁻¹ Rᵀ`, skipping empty 4-body blocks with SIMD.
-   - **SIMD velocity integration (`_integrateVelocitiesSIMD`):** 4-wide Highway SIMD pass applying gravity, continuous forces, torques, linear/angular damping, and velocity clamping, while recording `FORCE_VX..FORCE_VZ` for KRB.
+   - **SIMD velocity integration (`_integrateVelocitiesSIMD`):** 4-wide Highway SIMD pass applying gravity, continuous forces, torques, linear/angular damping, while recording `FORCE_VX..FORCE_VZ` for KRB.
    - **Fixture & 3D BVH sync:** Update world AABBs and refit/re-insert escaped leaves in the 3D dynamic BVH (`bvh.h`).
    - **Broadphase:** Self-query the 3D BVH with aggregated subtree pruning (`userCategory`/`userMask`, awake/sleep, `bodyId` self-exclusion).
    - **Narrowphase (`collision-solver.cpp`):** Analytical fast paths (Sphere/Box/Capsule/Plane) + GJK/EPA + face clipping into persistent 4-point contact manifolds.
